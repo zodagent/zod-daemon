@@ -2,7 +2,7 @@
 # Install the Zod daemon on Linux or macOS:
 #   curl -fsSL https://github.com/zodagent/zod-daemon/releases/latest/download/install.sh | sh
 # It downloads the binary for this computer, checks its SHA-256, puts it in ~/.local/bin, starts it at login and starts it now.
-# Options (environment): ZOD_DAEMON_VERSION=v0.1.0  ZOD_DAEMON_BIN_DIR=/some/dir  ZOD_DAEMON_BASE_URL=<where the files are>  ZOD_DAEMON_NO_AUTOSTART=1
+# Options (environment): ZOD_DAEMON_VERSION=v0.5.0  ZOD_DAEMON_BIN_DIR=/some/dir  ZOD_DAEMON_BASE_URL=<where the files are>  ZOD_DAEMON_NO_AUTOSTART=1  ZOD_DAEMON_NO_EXTENSION=1
 set -eu
 
 REPO="zodagent/zod-daemon"
@@ -60,11 +60,16 @@ if [ -z "${ZOD_DAEMON_NO_AUTOSTART:-}" ]; then
 fi
 "$BIN_DIR/zod-daemon" start
 
+# the Chrome extension: download it, open Chrome at chrome://extensions and put its folder on the clipboard (Chrome keeps the last two clicks for you)
+if [ -z "${ZOD_DAEMON_NO_EXTENSION:-}" ]; then
+  "$BIN_DIR/zod-daemon" extension install || say "Could not prepare the extension; later: zod-daemon extension install"
+fi
+
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
   *) say ""; say "Add this to your shell profile so 'zod-daemon' works anywhere:"; say "  export PATH=\"$BIN_DIR:\$PATH\"" ;;
 esac
 say ""
-say "Next: install the browser extension  https://github.com/zodagent/zod-browser-extension/releases/latest"
+say "The daemon and its extension copy update themselves (zod-daemon autoupdate off to stop that)."
 say "Control the daemon with: zod-daemon status | pause | resume | restart | stop | logs | help"
 say "Use it from Claude Code:  claude mcp add --scope user zod-daemon -- $BIN_DIR/zod-daemon mcp"

@@ -30,6 +30,9 @@ zod-daemon status [--json]            running? port? is Chrome connected? paused
 zod-daemon pause | resume             switch the tools off/on; the daemon keeps running
 zod-daemon logs [-f] [-n N]           the log
 zod-daemon autostart on|off|status    start at login
+zod-daemon update [--check]           check for a newer daemon and install it (signed releases only)
+zod-daemon autoupdate [on|off]        whether it updates itself
+zod-daemon extension install|update|status|path|open   the Chrome extension, kept current
 zod-daemon pair                       one-time code to pair a web page (the Zod PWA)
 zod-daemon origin add|remove|list     which web pages may call the control API
 zod-daemon token                      the admin token, for scripts and MCP clients
@@ -50,6 +53,26 @@ claude mcp add --scope user zod-daemon -- zod-daemon mcp
 ```
 
 Over HTTP: `POST http://127.0.0.1:<port>/mcp` with `Authorization: Bearer <zod-daemon token>` and one JSON-RPC message per request. The port is in `zod-daemon status`.
+
+## Updates, and the Chrome extension
+
+**The daemon updates itself.** A few minutes after it starts, and every six hours, it looks for a newer release. It installs one only if the release's `checksums.txt` carries a valid **ed25519 signature** from the owner's key (the public key is built into the program), the binary matches its signed checksum, and no routine or background command is running. Then it restarts into the new version. A bad signature, a changed file or an unsigned release changes nothing.
+
+```bash
+zod-daemon update            # check and install now (--check only looks)
+zod-daemon autoupdate off    # stop self-updating (on|off; ZOD_DAEMON_AUTOUPDATE overrides)
+```
+
+Self-update is **on** for a daemon on your computer and **off** in a container or beyond localhost, where a new image is the way to update. The first signed release is 0.5.0, so older ones update by running the installer again. The installers check the SHA-256 only; the signature is checked by the daemon's own updates.
+
+**The extension.** Chrome does not let any program switch an unpacked extension on for you (Developer mode and *Load unpacked* are yours), so the daemon does everything else:
+
+```bash
+zod-daemon extension install   # downloads it, opens chrome://extensions, copies the folder path
+zod-daemon extension status    # installed version, and whether a newer one is out
+```
+
+Do the two clicks once (Developer mode, then Load unpacked on the folder it names). After that the daemon keeps that folder current when a new extension release is out, and tells the running extension, which reloads itself from the folder. The installers run `extension install` for you (`ZOD_DAEMON_NO_EXTENSION=1` skips it).
 
 ## Files and terminal
 
@@ -136,7 +159,7 @@ go test ./...
 - **Managing routines from the Zod app.** The command line and the control API (`/api/daemon/tasks`) have them; the app's Settings do not show them yet.
 - **A real terminal (PTY).** Commands run without a TTY. Not built.
 - **macOS and Windows:** built, not run. Autostart uses a LaunchAgent (macOS) and the per-user Run key (Windows) in each system's documented format, untested. The binaries are unsigned: expect a Gatekeeper or SmartScreen warning.
-- **Signed releases.** Downloads are checked against `checksums.txt` from the same release, which guards against a bad download, not against a compromised release.
+- **Signed installers.** The install scripts check `checksums.txt` from the same release (a bad download), not the signature (the daemon's own updates do). Whoever holds the signing key can publish updates every daemon will accept.
 
 ## License
 

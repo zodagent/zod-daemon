@@ -1,7 +1,7 @@
 # Install the Zod daemon on Windows (PowerShell):
 #   irm https://github.com/zodagent/zod-daemon/releases/latest/download/install.ps1 | iex
 # It downloads the binary, checks its SHA-256, puts it in %LOCALAPPDATA%\zod-daemon, adds that folder to your PATH, starts it at login and starts it now.
-# Options (environment variables): ZOD_DAEMON_VERSION=v0.1.0  ZOD_DAEMON_BASE_URL=<where the files are>  ZOD_DAEMON_NO_AUTOSTART=1
+# Options (environment variables): ZOD_DAEMON_VERSION=v0.1.0  ZOD_DAEMON_BASE_URL=<where the files are>  ZOD_DAEMON_NO_AUTOSTART=1  ZOD_DAEMON_NO_EXTENSION=1
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
@@ -40,8 +40,12 @@ try {
   }
   if (-not $env:ZOD_DAEMON_NO_AUTOSTART) { & $exe autostart on }
   & $exe start
+  if (-not $env:ZOD_DAEMON_NO_EXTENSION) {
+    # the Chrome extension: download it, open Chrome at chrome://extensions and put its folder on the clipboard
+    try { & $exe extension install } catch { Write-Host 'Could not prepare the extension; later: zod-daemon extension install' }
+  }
   Write-Host ''
-  Write-Host 'Next: install the browser extension  https://github.com/zodagent/zod-browser-extension/releases/latest'
+  Write-Host 'The daemon and its extension copy update themselves (zod-daemon autoupdate off to stop that).'
   Write-Host 'Control the daemon with: zod-daemon status | pause | resume | restart | stop | logs | help'
 }
 finally { Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue }

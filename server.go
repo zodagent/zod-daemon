@@ -89,6 +89,8 @@ func (d *Daemon) handler() http.Handler {
 	mux.HandleFunc("/api/daemon/quit", d.guard(true, d.post(func() any { d.stop(false); return map[string]any{"ok": true, "quitting": true} })))
 	mux.HandleFunc("/api/daemon/restart", d.guard(true, d.post(func() any { d.stop(true); return map[string]any{"ok": true, "restarting": true} })))
 	mux.HandleFunc("/api/daemon/pair-code", d.guard(true, d.post(func() any { return map[string]any{"ok": true, "code": d.newPairCode(), "seconds": 300} })))
+	mux.HandleFunc("/api/daemon/update", d.guard(true, d.updateAPI))
+	mux.HandleFunc("/api/daemon/extension/announce", d.guard(true, d.post(func() any { d.announceExtension(); return map[string]any{"ok": true} })))
 	mux.HandleFunc("/api/daemon/tasks", d.guard(true, d.tasksList))
 	mux.HandleFunc("/api/daemon/tasks/run", d.guard(true, d.tasksRun))
 	mux.HandleFunc("/mcp", d.guard(true, d.mcpHTTP))
@@ -121,6 +123,7 @@ func (d *Daemon) status() map[string]any {
 	return map[string]any{
 		"ok": true, "app": "zod-daemon", "version": Version, "port": d.port, "paused": d.paused.Load(),
 		"uptimeSeconds": int(time.Since(d.started).Seconds()), "extension": ext, "tools": len(allTools()), "tasks": len(loadTasks()), "access": map[string]any{"browser": true, "files": d.groupOn("files"), "shell": d.groupOn("shell")},
+		"autoUpdate": autoUpdateOn(d.exposed), "extensionVersion": extVersion(),
 	}
 }
 
@@ -262,7 +265,7 @@ func (d *Daemon) wsExtension(w http.ResponseWriter, r *http.Request) {
 			c.name, c.ver, c.hello = trunc(orStr(m.Name, "Chrome"), 40), m.Version, true
 			d.current = c
 			d.mu.Unlock()
-			_ = conn.Write(ctx, websocket.MessageText, []byte(`{"type":"welcome","server":"daemon"}`))
+			_ = conn.Write(ctx, websocket.MessageText, welcomeMessage())
 			d.logf("Chrome connected %s", m.Version)
 		case m.Type == "ping":
 			_ = conn.Write(ctx, websocket.MessageText, []byte(`{"type":"pong"}`))
@@ -420,4 +423,24 @@ func (d *Daemon) tasksRun(w http.ResponseWriter, r *http.Request) {
 	}
 	run := d.runTask(r.Context(), t, "manual")
 	writeJSON(w, 200, map[string]any{"ok": run.Status == "ok", "status": run.Status, "ms": run.Ms, "exitCode": run.ExitCode, "output": run.Output, "note": run.Note})
+}
+
+// updateAPI: GET looks for a newer daemon and extension; POST installs the daemon update (and the extension's) and restarts.
+func (d *Daemon) updateAPI(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost {
+		msg := d.updateOnce()
+		ext := d.updateExtension()
+		writeJSON(w, 200, map[string]any{"ok": true, "message": msg, "extension": ext})
+		return
+	}
+	info, _, err := checkUpdate()
+	info.Auto = autoUpdateOn(d.exposed)
+	out := map[string]any{"ok": err == nil, "update": info, "extension": map[string]any{"installed": extVersion()}}
+	if err != nil {
+		out["error"] = err.Error()
+	}
+	if rel, e := latestRelease(repoExtension); e == nil {
+		out["extension"] = map[string]any{"installed": extVersion(), "latest": rel.version()}
+	}
+	writeJSON(w, 200, out)
 }

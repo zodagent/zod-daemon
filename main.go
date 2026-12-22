@@ -34,6 +34,9 @@ const help = `zod-daemon ` + "%s" + ` : tools, an MCP server and a control API f
   zod-daemon tools              list the browser tools it offers
   zod-daemon mcp                MCP over stdio for an MCP client (starts the daemon if needed)
   zod-daemon autostart on|off|status   start at login
+  zod-daemon update [--check]          check for a newer daemon and install it (signed releases only)
+  zod-daemon autoupdate [on|off]       whether the daemon and its extension copy update themselves
+  zod-daemon extension install|update|status|path|open   the Chrome extension: download it, open Chrome at it, keep it current
   zod-daemon access [files|shell on|off]   whether the daemon's file and shell tools are on
   zod-daemon runtime install|use|status|remove   the JavaScript runtime (Bun) that runs routines
   zod-daemon task add|list|run|logs|enable|disable|remove   routines the daemon runs on a schedule
@@ -91,6 +94,12 @@ func main() {
 		err = cliRuntime(args)
 	case "access":
 		err = cliAccess(args)
+	case "update":
+		err = cliUpdate(args)
+	case "autoupdate":
+		err = cliAutoUpdate(args)
+	case "extension":
+		err = cliExtension(args)
 	case "task":
 		err = cliTask(args)
 	case "version", "--version", "-v":
@@ -161,6 +170,8 @@ func serve() error {
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
 	go d.scheduler(d.quit)
+	go d.updateLoop(d.quit)
+	cleanOldExe()
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	select {

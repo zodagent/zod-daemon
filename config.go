@@ -71,6 +71,8 @@ type Config struct {
 	// Files and Shell switch the daemon's file and shell tools. Unset means on for a daemon on this computer only, off once it listens beyond it.
 	Files *bool `json:"files,omitempty"`
 	Shell *bool `json:"shell,omitempty"`
+	// AutoUpdate switches the daemon (and the extension it manages) updating itself. Unset: on for a daemon on this computer only.
+	AutoUpdate *bool `json:"autoUpdate,omitempty"`
 }
 
 // listenHost: ZOD_DAEMON_HOST, else the config file, else this computer only.
