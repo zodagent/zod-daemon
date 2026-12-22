@@ -122,6 +122,10 @@ zod-daemon task add tabs ./tabs.js --every 30m               # or: --daily 09:30
 zod-daemon task run tabs                                     # run it now and see the output
 zod-daemon task list | logs <name> | enable <name> | disable <name> | remove <name>
 ```
+## Web tools
+
+`web_fetch {url, maxChars}` reads a page as plain text and `web_search {query, limit}` looks something up (DuckDuckGo's plain page, no key). Both refuse addresses on this computer or its network, checked when the connection is made.
+
 ## Connectors: other MCP servers, through this daemon
 
 The daemon can start other MCP servers (stdio) and offer their tools next to its own, named `<id>__<tool>`. The Zod web app's Connectors screen lists a few well-known ones (they need Node's `npx` on the computer) and can start your own command. Starting one runs a command here, so it needs shell access (`zod-daemon access shell on`) and only the admin API can do it, never an agent calling tools. The ones that were on start again with the daemon; the list is `connectors.json` in the data folder.
