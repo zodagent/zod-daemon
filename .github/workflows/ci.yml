@@ -13,4 +13,6 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./...
       - run: go test -race -count=1 ./...
-      - run: ./build.sh 0.0.0-ci
+      - run: ./build.sh 0.0.0-ci # the private signing key is not on CI: this only proves every system builds
+        env:
+          ZOD_DAEMON_UNSIGNED: '1'
