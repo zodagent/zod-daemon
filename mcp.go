@@ -1,0 +1,145 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"time"
+)
+
+type rpcRequest struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params,omitempty"`
+}
+
+func rpcResult(id json.RawMessage, result any) map[string]any {
+	return map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(id), "result": result}
+}
+
+func rpcError(id json.RawMessage, code int, msg string) map[string]any {
+	return map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(id), "error": map[string]any{"code": code, "message": msg}}
+}
+
+func textOut(v any, isError bool) map[string]any {
+	var s string
+	if str, ok := v.(string); ok {
+		s = str
+	} else {
+		b, _ := json.MarshalIndent(v, "", " ")
+		s = string(b)
+	}
+	return map[string]any{"content": []any{map[string]any{"type": "text", "text": s}}, "isError": isError}
+}
+
+// handleRPC answers one JSON-RPC message; nil means "no reply" (a notification).
+func (d *Daemon) handleRPC(ctx context.Context, m rpcRequest) map[string]any {
+	hasID := len(m.ID) > 0 && string(m.ID) != "null"
+	switch {
+	case m.Method == "initialize":
+		var p struct {
+			ProtocolVersion string `json:"protocolVersion"`
+		}
+		_ = json.Unmarshal(m.Params, &p)
+		return rpcResult(m.ID, map[string]any{
+			"protocolVersion": orStr(p.ProtocolVersion, "2025-03-26"),
+			"capabilities":    map[string]any{"tools": map[string]any{}},
+			"serverInfo":      map[string]any{"name": "zod-daemon", "version": Version},
+			"instructions":    "Controls the Chrome you are logged in to, through the Zod Browser extension. Call browser_snapshot before acting.",
+		})
+	case m.Method == "ping":
+		return rpcResult(m.ID, map[string]any{})
+	case m.Method == "tools/list":
+		list := make([]any, 0, len(tools))
+		for _, t := range tools {
+			list = append(list, map[string]any{"name": t.Name, "description": t.Desc, "inputSchema": schema(t.Spec)})
+		}
+		return rpcResult(m.ID, map[string]any{"tools": list})
+	case m.Method == "tools/call":
+		var p struct {
+			Name string         `json:"name"`
+			Args map[string]any `json:"arguments"`
+		}
+		_ = json.Unmarshal(m.Params, &p)
+		return rpcResult(m.ID, d.callTool(ctx, p.Name, p.Args))
+	case len(m.Method) > 14 && m.Method[:14] == "notifications/":
+		return nil
+	case !hasID:
+		return nil
+	}
+	return rpcError(m.ID, -32601, "unknown method "+m.Method)
+}
+
+func (d *Daemon) callTool(ctx context.Context, name string, args map[string]any) map[string]any {
+	t, ok := toolByName(name)
+	if !ok {
+		return textOut(map[string]any{"error": "no tool " + name}, true)
+	}
+	if d.paused.Load() {
+		return textOut(map[string]any{"error": "the Zod daemon is paused: tools are off (zod-daemon resume)"}, true)
+	}
+	if t.Cmd == "" { // browser_status
+		d.mu.Lock()
+		c := d.current
+		d.mu.Unlock()
+		out := map[string]any{"connected": c != nil && c.hello, "port": d.port}
+		if c != nil && c.hello {
+			out["chrome"] = map[string]any{"name": c.name, "version": c.ver}
+		} else {
+			out["hint"] = notConnected
+		}
+		return textOut(out, false)
+	}
+	timeout := 30 * time.Second
+	if t.TimeoutMs > 0 {
+		timeout = time.Duration(t.TimeoutMs) * time.Millisecond
+	}
+	raw, err := d.relay(ctx, t.Cmd, args, timeout)
+	if err != nil {
+		return textOut(map[string]any{"error": err.Error()}, true)
+	}
+	if t.Cmd == "screenshot" {
+		var r struct {
+			Data     string `json:"data"`
+			MimeType string `json:"mimeType"`
+			URL      string `json:"url"`
+		}
+		if json.Unmarshal(raw, &r) == nil && r.Data != "" {
+			return map[string]any{"content": []any{
+				map[string]any{"type": "text", "text": "The page " + r.URL + ":"},
+				map[string]any{"type": "image", "data": r.Data, "mimeType": orStr(r.MimeType, "image/jpeg")},
+			}}
+		}
+	}
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		v = string(raw)
+	}
+	return textOut(v, false)
+}
+
+// mcpHTTP is the MCP endpoint (JSON-RPC over POST; one message per request).
+func (d *Daemon) mcpHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, 405, map[string]any{"ok": false, "error": "POST JSON-RPC messages here"})
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 32<<20))
+	if err != nil {
+		writeJSON(w, 400, rpcError(nil, -32700, "could not read the request"))
+		return
+	}
+	var m rpcRequest
+	if json.Unmarshal(body, &m) != nil {
+		writeJSON(w, 400, rpcError(nil, -32700, "parse error"))
+		return
+	}
+	resp := d.handleRPC(r.Context(), m)
+	if resp == nil {
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	writeJSON(w, 200, resp)
+}

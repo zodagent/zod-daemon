@@ -1,0 +1,381 @@
+package main
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/coder/websocket"
+)
+
+const notConnected = "Chrome is not connected. Install the Zod Browser extension (https://github.com/zodagent/zod-browser-extension/releases/latest), keep Chrome open, and it pairs with this daemon by itself within a few seconds."
+
+type extClient struct {
+	conn  *websocket.Conn
+	name  string
+	ver   string
+	hello bool
+}
+
+type result struct {
+	val json.RawMessage
+	err string
+}
+
+// Daemon is the running process: the extension link, the control API and the MCP endpoint.
+type Daemon struct {
+	admin    string
+	extToken string // the pairing token the extension reads from /api/browser; new for every run
+	port     int
+	started  time.Time
+	paused   atomic.Bool
+	quit     chan struct{}
+	restart  atomic.Bool
+	logf     func(format string, a ...any)
+
+	mu      sync.Mutex
+	clients map[*extClient]struct{}
+	current *extClient
+	seq     int64
+	waiting map[int64]chan result
+
+	pairMu   sync.Mutex
+	pairCode string
+	pairExp  time.Time
+}
+
+func newDaemon(admin string, logf func(string, ...any)) *Daemon {
+	return &Daemon{
+		admin:    admin,
+		extToken: randomHex(24),
+		started:  time.Now(),
+		quit:     make(chan struct{}),
+		logf:     logf,
+		clients:  map[*extClient]struct{}{},
+		waiting:  map[int64]chan result{},
+	}
+}
+
+func (d *Daemon) handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/zod-browser", d.wsExtension)
+	mux.HandleFunc("/api/browser/hello", d.guard(false, func(w http.ResponseWriter, r *http.Request) {
+		d.mu.Lock()
+		connected := d.current != nil && d.current.hello
+		d.mu.Unlock()
+		writeJSON(w, 200, map[string]any{"ok": true, "app": "zod-bridge", "daemon": true, "version": Version, "enabled": !d.paused.Load(), "connected": connected})
+	}))
+	mux.HandleFunc("/api/browser", d.guard(false, func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"ok": true, "token": d.extToken, "enabled": !d.paused.Load(), "bridge": true})
+	}))
+	mux.HandleFunc("/api/pair", d.guard(false, d.pair))
+	mux.HandleFunc("/api/daemon/status", d.guard(true, func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, d.status()) }))
+	mux.HandleFunc("/api/daemon/pause", d.guard(true, d.post(func() any { d.paused.Store(true); d.logf("tools paused"); return d.status() })))
+	mux.HandleFunc("/api/daemon/resume", d.guard(true, d.post(func() any { d.paused.Store(false); d.logf("tools resumed"); return d.status() })))
+	mux.HandleFunc("/api/daemon/quit", d.guard(true, d.post(func() any { d.stop(false); return map[string]any{"ok": true, "quitting": true} })))
+	mux.HandleFunc("/api/daemon/restart", d.guard(true, d.post(func() any { d.stop(true); return map[string]any{"ok": true, "restarting": true} })))
+	mux.HandleFunc("/api/daemon/pair-code", d.guard(true, d.post(func() any { return map[string]any{"ok": true, "code": d.newPairCode(), "seconds": 300} })))
+	mux.HandleFunc("/mcp", d.guard(true, d.mcpHTTP))
+	if os.Getenv("ZOD_DAEMON_DEBUG") != "" { // every request in the log, for finding out why a client does not connect
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			d.logf("request %s %s origin=%q upgrade=%q", r.Method, r.URL.Path, r.Header.Get("Origin"), r.Header.Get("Upgrade"))
+			mux.ServeHTTP(w, r)
+		})
+	}
+	return mux
+}
+
+// stop ends the process; with again it first asks main to start a fresh copy.
+func (d *Daemon) stop(again bool) {
+	d.restart.Store(again)
+	select {
+	case <-d.quit:
+	default:
+		close(d.quit)
+	}
+}
+
+func (d *Daemon) status() map[string]any {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	ext := map[string]any{"connected": false}
+	if d.current != nil && d.current.hello {
+		ext = map[string]any{"connected": true, "name": d.current.name, "version": d.current.ver}
+	}
+	return map[string]any{
+		"ok": true, "app": "zod-daemon", "version": Version, "port": d.port, "paused": d.paused.Load(),
+		"uptimeSeconds": int(time.Since(d.started).Seconds()), "extension": ext, "tools": len(tools),
+	}
+}
+
+func (d *Daemon) isAdmin(r *http.Request) bool {
+	h := r.Header.Get("Authorization")
+	t := strings.TrimSpace(strings.TrimPrefix(h, "Bearer "))
+	return t != "" && subtle.ConstantTimeCompare([]byte(t), []byte(d.admin)) == 1
+}
+
+// guard enforces the Origin rule (only the extension, no Origin, or an allowed page such as the PWA) and, for admin routes, the bearer token.
+func (d *Daemon) guard(admin bool, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		cfg := loadConfig()
+		if !originAllowed(origin, cfg) {
+			http.Error(w, "this page is not allowed to use the Zod daemon (zod-daemon origin add <address>)", http.StatusForbidden)
+			return
+		}
+		if origin != "" && !strings.HasPrefix(origin, "chrome-extension://") {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Vary", "Origin")
+			w.Header().Set("Access-Control-Allow-Headers", "authorization, content-type, mcp-session-id")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Private-Network", "true")
+		}
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if admin && !d.isAdmin(r) {
+			writeJSON(w, 401, map[string]any{"ok": false, "error": "missing or wrong token (zod-daemon token)"})
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (d *Daemon) post(f func() any) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, 405, map[string]any{"ok": false, "error": "use POST"})
+			return
+		}
+		writeJSON(w, 200, f())
+	}
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// ── pairing for web pages (the PWA) ───────────────────────────────────────────────
+
+func (d *Daemon) newPairCode() string {
+	d.pairMu.Lock()
+	defer d.pairMu.Unlock()
+	d.pairCode = strings.ToUpper(randomHex(4))
+	d.pairExp = time.Now().Add(5 * time.Minute)
+	return d.pairCode
+}
+
+// pair swaps a one-time code, typed by the person from `zod-daemon pair`, for the admin token. Only an allowed origin may ask.
+func (d *Daemon) pair(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, 405, map[string]any{"ok": false, "error": "use POST"})
+		return
+	}
+	var body struct {
+		Code string `json:"code"`
+	}
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&body)
+	d.pairMu.Lock()
+	ok := d.pairCode != "" && time.Now().Before(d.pairExp) && subtle.ConstantTimeCompare([]byte(strings.ToUpper(strings.TrimSpace(body.Code))), []byte(d.pairCode)) == 1
+	if ok {
+		d.pairCode = ""
+	}
+	d.pairMu.Unlock()
+	if !ok {
+		writeJSON(w, 403, map[string]any{"ok": false, "error": "wrong or expired code: run zod-daemon pair for a new one"})
+		return
+	}
+	d.logf("a page paired (origin %s)", r.Header.Get("Origin"))
+	writeJSON(w, 200, map[string]any{"ok": true, "token": d.admin})
+}
+
+// ── the extension link ───────────────────────────────────────────────────────────
+
+func (d *Daemon) wsExtension(w http.ResponseWriter, r *http.Request) {
+	origin := r.Header.Get("Origin")
+	if origin != "" && !strings.HasPrefix(origin, "chrome-extension://") {
+		d.logf("refused a socket from %s", origin)
+		http.Error(w, "only the Zod Browser extension may use this", http.StatusForbidden)
+		return
+	}
+	if r.Header.Get("Upgrade") == "" {
+		http.Error(w, "expected a WebSocket", http.StatusBadRequest) // the extension probes the address with a plain request first: 400 means the token is right
+		return
+	}
+	if subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("token")), []byte(d.extToken)) != 1 {
+		http.Error(w, "wrong pairing token", http.StatusUnauthorized)
+		return
+	}
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true}) // origin checked above
+	if err != nil {
+		d.logf("socket handshake failed: %v", err)
+		return
+	}
+	conn.SetReadLimit(64 << 20)
+	c := &extClient{conn: conn}
+	d.mu.Lock()
+	d.clients[c] = struct{}{}
+	d.mu.Unlock()
+	defer d.drop(c)
+	ctx := r.Context()
+	for {
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			return
+		}
+		var m struct {
+			Type    string          `json:"type"`
+			Name    string          `json:"name"`
+			Version string          `json:"version"`
+			ID      json.RawMessage `json:"id"` // a number in answers; the extension's own id (a string) in its hello
+			OK      bool            `json:"ok"`
+			Result  json.RawMessage `json:"result"`
+			Error   string          `json:"error"`
+		}
+		if json.Unmarshal(data, &m) != nil {
+			continue
+		}
+		switch {
+		case m.Type == "hello":
+			d.mu.Lock()
+			c.name, c.ver, c.hello = trunc(orStr(m.Name, "Chrome"), 40), m.Version, true
+			d.current = c
+			d.mu.Unlock()
+			_ = conn.Write(ctx, websocket.MessageText, []byte(`{"type":"welcome","server":"daemon"}`))
+			d.logf("Chrome connected %s", m.Version)
+		case m.Type == "ping":
+			_ = conn.Write(ctx, websocket.MessageText, []byte(`{"type":"pong"}`))
+		case m.Type == "":
+			var id int64
+			if json.Unmarshal(m.ID, &id) != nil || id == 0 {
+				continue
+			}
+			d.mu.Lock()
+			if c.hello {
+				d.current = c
+			}
+			ch := d.waiting[id]
+			delete(d.waiting, id)
+			d.mu.Unlock()
+			if ch != nil {
+				if m.OK {
+					ch <- result{val: m.Result}
+				} else {
+					ch <- result{err: orStr(m.Error, "the browser could not do that")}
+				}
+			}
+		}
+	}
+}
+
+func (d *Daemon) drop(c *extClient) {
+	d.mu.Lock()
+	delete(d.clients, c)
+	wasCurrent := d.current == c
+	if wasCurrent {
+		d.current = nil
+		for o := range d.clients {
+			if o.hello {
+				d.current = o
+				break
+			}
+		}
+	}
+	var fail []chan result
+	if wasCurrent && d.current == nil {
+		for id, ch := range d.waiting {
+			fail = append(fail, ch)
+			delete(d.waiting, id)
+		}
+	}
+	d.mu.Unlock()
+	_ = c.conn.CloseNow()
+	if wasCurrent {
+		d.logf("Chrome disconnected")
+	}
+	for _, ch := range fail {
+		ch <- result{err: "the browser extension disconnected"}
+	}
+}
+
+// relay sends one command to the extension and waits for its answer.
+func (d *Daemon) relay(ctx context.Context, cmd string, args map[string]any, timeout time.Duration) (json.RawMessage, error) {
+	d.mu.Lock()
+	c := d.current
+	if c == nil || !c.hello {
+		d.mu.Unlock()
+		return nil, errors.New(notConnected)
+	}
+	d.seq++
+	id := d.seq
+	ch := make(chan result, 1)
+	d.waiting[id] = ch
+	d.mu.Unlock()
+	cleanup := func() { d.mu.Lock(); delete(d.waiting, id); d.mu.Unlock() }
+	if args == nil {
+		args = map[string]any{}
+	}
+	msg, _ := json.Marshal(map[string]any{"id": id, "cmd": cmd, "args": args})
+	if err := c.conn.Write(ctx, websocket.MessageText, msg); err != nil {
+		cleanup()
+		return nil, err
+	}
+	t := time.NewTimer(timeout)
+	defer t.Stop()
+	select {
+	case r := <-ch:
+		if r.err != "" {
+			return nil, errors.New(r.err)
+		}
+		return r.val, nil
+	case <-t.C:
+		cleanup()
+		return nil, fmt.Errorf("the browser did not answer in time (%s)", cmd)
+	case <-ctx.Done():
+		cleanup()
+		return nil, ctx.Err()
+	}
+}
+
+func listen(preferred int) (net.Listener, int, error) {
+	if preferred > 0 {
+		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", preferred))
+		return ln, preferred, err
+	}
+	var last error
+	for p := 8780; p <= 8789; p++ {
+		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", p))
+		if err == nil {
+			return ln, p, nil
+		}
+		last = err
+	}
+	return nil, 0, last
+}
+
+func trunc(s string, n int) string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
+}
+
+func orStr(s, def string) string {
+	if s == "" {
+		return def
+	}
+	return s
+}

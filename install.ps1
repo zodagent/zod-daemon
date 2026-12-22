@@ -1,0 +1,47 @@
+# Install the Zod daemon on Windows (PowerShell):
+#   irm https://github.com/zodagent/zod-daemon/releases/latest/download/install.ps1 | iex
+# It downloads the binary, checks its SHA-256, puts it in %LOCALAPPDATA%\zod-daemon, adds that folder to your PATH, starts it at login and starts it now.
+# Options (environment variables): ZOD_DAEMON_VERSION=v0.1.0  ZOD_DAEMON_BASE_URL=<where the files are>  ZOD_DAEMON_NO_AUTOSTART=1
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+
+$repo = 'zodagent/zod-daemon'
+$arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'amd64' }
+if ($arch -eq 'arm64') { throw 'There is no Windows ARM64 build yet; use an x64 PC.' }
+$file = "zod-daemon_windows_$arch.exe"
+
+if ($env:ZOD_DAEMON_BASE_URL) { $base = $env:ZOD_DAEMON_BASE_URL }
+elseif ($env:ZOD_DAEMON_VERSION) { $base = "https://github.com/$repo/releases/download/$($env:ZOD_DAEMON_VERSION)" }
+else { $base = "https://github.com/$repo/releases/latest/download" }
+
+$dir = Join-Path $env:LOCALAPPDATA 'zod-daemon'
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ("zod-daemon-" + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Force -Path $tmp, $dir | Out-Null
+try {
+  Write-Host "Downloading $file ..."
+  Invoke-WebRequest -UseBasicParsing "$base/$file" -OutFile (Join-Path $tmp $file)
+  Invoke-WebRequest -UseBasicParsing "$base/checksums.txt" -OutFile (Join-Path $tmp 'checksums.txt')
+
+  $line = Get-Content (Join-Path $tmp 'checksums.txt') | Where-Object { $_ -match "\s\*?$([regex]::Escape($file))$" } | Select-Object -First 1
+  if (-not $line) { throw "No checksum for $file" }
+  $want = ($line -split '\s+')[0].ToLower()
+  $got = (Get-FileHash -Algorithm SHA256 (Join-Path $tmp $file)).Hash.ToLower()
+  if ($want -ne $got) { throw 'The download does not match its checksum; nothing was installed.' }
+
+  $exe = Join-Path $dir 'zod-daemon.exe'
+  if (Test-Path $exe) { try { & $exe stop | Out-Null } catch {} ; Start-Sleep -Milliseconds 500 }
+  Copy-Item (Join-Path $tmp $file) $exe -Force
+  Write-Host "Installed $exe ($(& $exe version))"
+
+  $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+  if (($userPath -split ';') -notcontains $dir) {
+    [Environment]::SetEnvironmentVariable('Path', ($userPath.TrimEnd(';') + ';' + $dir), 'User')
+    Write-Host "Added $dir to your PATH (open a new terminal to use 'zod-daemon' anywhere)."
+  }
+  if (-not $env:ZOD_DAEMON_NO_AUTOSTART) { & $exe autostart on }
+  & $exe start
+  Write-Host ''
+  Write-Host 'Next: install the browser extension  https://github.com/zodagent/zod-browser-extension/releases/latest'
+  Write-Host 'Control the daemon with: zod-daemon status | pause | resume | restart | stop | logs | help'
+}
+finally { Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue }

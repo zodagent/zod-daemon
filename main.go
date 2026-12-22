@@ -1,0 +1,465 @@
+// zod-daemon: tools, an MCP server and a local control API for Zod and any MCP client.
+// One binary, no runtime: `zod-daemon help` lists the commands.
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+)
+
+const help = `zod-daemon ` + "%s" + ` : tools, an MCP server and a control API for Zod and any MCP client
+
+  zod-daemon start              start in the background (does nothing if it is already running)
+  zod-daemon stop               stop it
+  zod-daemon restart            stop and start it again
+  zod-daemon status [--json]    is it running, on which port, is Chrome connected, paused or not
+  zod-daemon pause              switch the tools off but keep the daemon running
+  zod-daemon resume             switch the tools on again
+  zod-daemon pair               a one-time code to pair a web page (the Zod PWA) with this daemon
+  zod-daemon origin add|remove|list [address]   which web pages may call the control API
+  zod-daemon token              print the admin token (for MCP clients and scripts)
+  zod-daemon logs [-f] [-n N]   show the log (-f follows it)
+  zod-daemon tools              list the browser tools it offers
+  zod-daemon mcp                MCP over stdio for an MCP client (starts the daemon if needed)
+  zod-daemon autostart on|off|status   start at login
+  zod-daemon serve              run in the foreground (what services use)
+  zod-daemon version
+
+Files live in %s (set ZOD_DAEMON_DIR to change it).
+`
+
+func main() {
+	args := os.Args[1:]
+	cmd := "help"
+	if len(args) > 0 {
+		cmd, args = args[0], args[1:]
+	}
+	var err error
+	switch cmd {
+	case "serve":
+		err = serve()
+	case "start":
+		err = cliStart()
+	case "stop":
+		err = cliStop()
+	case "restart":
+		err = cliRestart()
+	case "status":
+		err = cliStatus(has(args, "--json"))
+	case "pause", "resume":
+		err = cliSimple(cmd)
+	case "pair":
+		err = cliPair()
+	case "origin":
+		err = cliOrigin(args)
+	case "token":
+		var t string
+		if t, err = adminToken(); err == nil {
+			fmt.Println(t)
+		}
+	case "logs":
+		err = cliLogs(args)
+	case "tools":
+		for _, t := range tools {
+			fmt.Printf("%-26s %s\n", t.Name, t.Desc)
+		}
+	case "mcp":
+		err = cliMCP()
+	case "autostart":
+		err = cliAutostart(args)
+	case "version", "--version", "-v":
+		fmt.Println(Version)
+	case "help", "--help", "-h":
+		fmt.Printf(help, Version, dataDir())
+	default:
+		fmt.Fprintf(os.Stderr, "unknown command %q\n\n", cmd)
+		fmt.Fprintf(os.Stderr, help, Version, dataDir())
+		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "zod-daemon:", err)
+		os.Exit(1)
+	}
+}
+
+func has(a []string, s string) bool {
+	for _, x := range a {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// ── serve ──────────────────────────────────────────────────────────────────────
+
+func serve() error {
+	if err := ensureDir(); err != nil {
+		return err
+	}
+	if st, ok := loadState(); ok && ping(st.Port) {
+		return fmt.Errorf("already running on port %d", st.Port)
+	}
+	admin, err := adminToken()
+	if err != nil {
+		return err
+	}
+	lf, err := os.OpenFile(path("daemon.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lf.Close()
+	lg := log.New(io.MultiWriter(lf, os.Stderr), "", log.LstdFlags)
+	d := newDaemon(admin, func(f string, a ...any) { lg.Printf(f, a...) })
+
+	ln, port, err := listen(loadConfig().Port)
+	if err != nil {
+		return fmt.Errorf("cannot listen on 127.0.0.1 (8780-8789 busy?): %w", err)
+	}
+	d.port = port
+	srv := &http.Server{Handler: d.handler(), ReadHeaderTimeout: 10 * time.Second}
+	_ = saveState(State{PID: os.Getpid(), Port: port, Version: Version, Started: time.Now().Format(time.RFC3339)})
+	lg.Printf("zod-daemon %s listening on 127.0.0.1:%d", Version, port)
+
+	errc := make(chan error, 1)
+	go func() { errc <- srv.Serve(ln) }()
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	select {
+	case <-sig:
+		lg.Printf("stopping (signal)")
+	case <-d.quit:
+		lg.Printf("stopping (asked to)")
+	case err := <-errc:
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(ctx)
+	_ = os.Remove(path("state.json"))
+	if d.restart.Load() {
+		lg.Printf("starting a new copy")
+		return spawnDetached()
+	}
+	return nil
+}
+
+// ── helpers for the CLI ──────────────────────────────────────────────────────────
+
+func ping(port int) bool {
+	c := http.Client{Timeout: 700 * time.Millisecond}
+	resp, err := c.Get(fmt.Sprintf("http://127.0.0.1:%d/api/browser/hello", port))
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	// it answers as a "zod-bridge" so the extension treats it like any agent bridge, and says daemon:true so the CLI knows it is this program
+	var v struct {
+		Daemon bool `json:"daemon"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&v)
+	return v.Daemon
+}
+
+func running() (State, bool) {
+	st, ok := loadState()
+	if ok && ping(st.Port) {
+		return st, true
+	}
+	return st, false
+}
+
+// api calls the running daemon's control API with the admin token.
+func api(method, p string, body []byte) (map[string]any, error) {
+	st, ok := running()
+	if !ok {
+		return nil, fmt.Errorf("the daemon is not running (zod-daemon start)")
+	}
+	tok, err := adminToken()
+	if err != nil {
+		return nil, err
+	}
+	req, _ := http.NewRequest(method, fmt.Sprintf("http://127.0.0.1:%d%s", st.Port, p), bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	var out map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	if resp.StatusCode >= 400 {
+		return out, fmt.Errorf("%v", out["error"])
+	}
+	return out, nil
+}
+
+func waitFor(cond func() bool, d time.Duration) bool {
+	end := time.Now().Add(d)
+	for time.Now().Before(end) {
+		if cond() {
+			return true
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return cond()
+}
+
+func cliStart() error {
+	if st, ok := running(); ok {
+		fmt.Printf("already running on port %d\n", st.Port)
+		return nil
+	}
+	if err := ensureDir(); err != nil {
+		return err
+	}
+	if err := spawnDetached(); err != nil {
+		return err
+	}
+	if !waitFor(func() bool { _, ok := running(); return ok }, 6*time.Second) {
+		return fmt.Errorf("it did not start; see: zod-daemon logs")
+	}
+	st, _ := running()
+	fmt.Printf("started on port %d\n", st.Port)
+	return nil
+}
+
+func spawnDetached() error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	c := exec.Command(exe, "serve")
+	c.Stdin, c.Stdout, c.Stderr = nil, nil, nil
+	detach(c)
+	if err := c.Start(); err != nil {
+		return err
+	}
+	return c.Process.Release()
+}
+
+func cliStop() error {
+	st, ok := running()
+	if !ok {
+		fmt.Println("not running")
+		return nil
+	}
+	if _, err := api("POST", "/api/daemon/quit", nil); err != nil {
+		return err
+	}
+	if !waitFor(func() bool { return !ping(st.Port) }, 5*time.Second) {
+		return fmt.Errorf("it did not stop in time")
+	}
+	fmt.Println("stopped")
+	return nil
+}
+
+func cliRestart() error {
+	if _, ok := running(); ok {
+		if _, err := api("POST", "/api/daemon/restart", nil); err != nil {
+			return err
+		}
+		time.Sleep(400 * time.Millisecond)
+		if !waitFor(func() bool { _, ok := running(); return ok }, 8*time.Second) {
+			return fmt.Errorf("it did not come back; see: zod-daemon logs")
+		}
+		st, _ := running()
+		fmt.Printf("restarted on port %d\n", st.Port)
+		return nil
+	}
+	return cliStart()
+}
+
+func cliSimple(what string) error {
+	out, err := api("POST", "/api/daemon/"+what, nil)
+	if err != nil {
+		return err
+	}
+	if p, ok := out["paused"].(bool); ok {
+		fmt.Println(map[bool]string{true: "paused: the tools are off", false: "running: the tools are on"}[p])
+	}
+	return nil
+}
+
+func cliStatus(asJSON bool) error {
+	st, ok := running()
+	if !ok {
+		if asJSON {
+			fmt.Println(`{"running":false}`)
+		} else {
+			fmt.Println("not running")
+		}
+		return nil
+	}
+	out, err := api("GET", "/api/daemon/status", nil)
+	if err != nil {
+		return err
+	}
+	out["running"], out["pid"] = true, st.PID
+	if asJSON {
+		b, _ := json.Marshal(out)
+		fmt.Println(string(b))
+		return nil
+	}
+	ext := "not connected"
+	if e, _ := out["extension"].(map[string]any); e != nil && e["connected"] == true {
+		ext = fmt.Sprintf("connected (%v %v)", e["name"], e["version"])
+	}
+	fmt.Printf("running  pid %d  port %v  version %v\ntools    %s\nChrome   %s\nuptime   %vs\n",
+		st.PID, out["port"], out["version"], map[bool]string{true: "paused", false: "on"}[out["paused"] == true], ext, out["uptimeSeconds"])
+	return nil
+}
+
+func cliPair() error {
+	out, err := api("POST", "/api/daemon/pair-code", nil)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("pairing code: %v\nType it in the Zod PWA within 5 minutes. The daemon is at http://127.0.0.1:%v\n", out["code"], loadStatePort())
+	return nil
+}
+
+func loadStatePort() int { st, _ := loadState(); return st.Port }
+
+func cliOrigin(a []string) error {
+	cfg := loadConfig()
+	sub := "list"
+	if len(a) > 0 {
+		sub = a[0]
+	}
+	switch sub {
+	case "list":
+		if len(cfg.Origins) == 0 {
+			fmt.Println("no web pages allowed yet (zod-daemon origin add https://...)")
+		}
+		for _, o := range cfg.Origins {
+			fmt.Println(o)
+		}
+		return nil
+	case "add", "remove":
+		if len(a) < 2 {
+			return fmt.Errorf("usage: zod-daemon origin %s https://address", sub)
+		}
+		o := strings.TrimRight(a[1], "/")
+		var next []string
+		for _, x := range cfg.Origins {
+			if !strings.EqualFold(x, o) {
+				next = append(next, x)
+			}
+		}
+		if sub == "add" {
+			next = append(next, o)
+		}
+		cfg.Origins = next
+		return saveConfig(cfg)
+	}
+	return fmt.Errorf("usage: zod-daemon origin add|remove|list [address]")
+}
+
+func cliLogs(a []string) error {
+	n := 50
+	for i, x := range a {
+		if x == "-n" && i+1 < len(a) {
+			fmt.Sscan(a[i+1], &n)
+		}
+	}
+	f, err := os.Open(path("daemon.log"))
+	if err != nil {
+		return fmt.Errorf("no log yet")
+	}
+	defer f.Close()
+	var lines []string
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 1<<20), 1<<20)
+	for sc.Scan() {
+		lines = append(lines, sc.Text())
+		if len(lines) > n {
+			lines = lines[1:]
+		}
+	}
+	fmt.Println(strings.Join(lines, "\n"))
+	if !has(a, "-f") {
+		return nil
+	}
+	pos, _ := f.Seek(0, io.SeekEnd)
+	for {
+		time.Sleep(500 * time.Millisecond)
+		fi, err := f.Stat()
+		if err != nil {
+			return nil
+		}
+		if fi.Size() > pos {
+			buf := make([]byte, fi.Size()-pos)
+			if _, err := f.ReadAt(buf, pos); err == nil || err == io.EOF {
+				fmt.Print(string(buf))
+			}
+			pos = fi.Size()
+		}
+	}
+}
+
+// cliMCP is MCP over stdio: each line is forwarded to the daemon's /mcp endpoint.
+func cliMCP() error {
+	if _, ok := running(); !ok {
+		if err := cliStartQuiet(); err != nil {
+			return err
+		}
+	}
+	st, _ := running()
+	tok, err := adminToken()
+	if err != nil {
+		return err
+	}
+	url := fmt.Sprintf("http://127.0.0.1:%d/mcp", st.Port)
+	client := &http.Client{Timeout: 120 * time.Second}
+	in := bufio.NewReaderSize(os.Stdin, 1<<20)
+	out := bufio.NewWriter(os.Stdout)
+	for {
+		line, err := in.ReadBytes('\n')
+		if len(bytes.TrimSpace(line)) > 0 {
+			req, _ := http.NewRequest("POST", url, bytes.NewReader(line))
+			req.Header.Set("Authorization", "Bearer "+tok)
+			req.Header.Set("Content-Type", "application/json")
+			if resp, e := client.Do(req); e != nil {
+				fmt.Fprintln(os.Stderr, "zod-daemon: ", e)
+			} else {
+				body, _ := io.ReadAll(resp.Body)
+				resp.Body.Close()
+				if resp.StatusCode == 200 && len(body) > 0 {
+					out.Write(bytes.TrimSpace(body))
+					out.WriteByte('\n')
+					out.Flush()
+				}
+			}
+		}
+		if err != nil {
+			return nil
+		}
+	}
+}
+
+func cliStartQuiet() error {
+	if err := ensureDir(); err != nil {
+		return err
+	}
+	if err := spawnDetached(); err != nil {
+		return err
+	}
+	if !waitFor(func() bool { _, ok := running(); return ok }, 6*time.Second) {
+		return fmt.Errorf("the daemon did not start; see: zod-daemon logs")
+	}
+	return nil
+}
