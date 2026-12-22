@@ -63,7 +63,7 @@ zod-daemon update            # check and install now (--check only looks)
 zod-daemon autoupdate off    # stop self-updating (on|off; ZOD_DAEMON_AUTOUPDATE overrides)
 ```
 
-Self-update is **on** for a daemon on your computer and **off** in a container or beyond localhost, where a new image is the way to update. The first signed release is 0.5.0, so older ones update by running the installer again. The installers check the SHA-256 only; the signature is checked by the daemon's own updates.
+Self-update is **on** for a daemon on your computer and **off** in a container or beyond localhost, where a new image is the way to update. The first signed release is 0.5.0 (its update to 0.5.1 was the first real one), so older ones update by running the installer again. The installers check the SHA-256 only; the signature is checked by the daemon's own updates.
 
 **The extension.** Chrome does not let any program switch an unpacked extension on for you (Developer mode and *Load unpacked* are yours), so the daemon does everything else:
 
