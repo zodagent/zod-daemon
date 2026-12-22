@@ -49,6 +49,8 @@ type Daemon struct {
 	seq     int64
 	waiting map[int64]chan result
 
+	conns *connectors // MCP servers this daemon runs for the person (connectors.go)
+
 	pairMu   sync.Mutex
 	pairCode string
 	pairExp  time.Time
@@ -97,6 +99,10 @@ func (d *Daemon) handler() http.Handler {
 	mux.HandleFunc("/api/daemon/tasks/set", d.guard(true, d.tasksSet))
 	mux.HandleFunc("/api/daemon/tasks/remove", d.guard(true, d.tasksRemove))
 	mux.HandleFunc("/api/daemon/tasks/log", d.guard(true, d.tasksLog))
+	mux.HandleFunc("/api/daemon/connectors", d.guard(true, d.connectorsAPI))
+	for _, op := range []string{"connect", "disconnect", "remove"} {
+		mux.HandleFunc("/api/daemon/connectors/"+op, d.guard(true, d.connectorsOp(op)))
+	}
 	mux.HandleFunc("/mcp", d.guard(true, d.mcpHTTP))
 	if os.Getenv("ZOD_DAEMON_DEBUG") != "" { // every request in the log, for finding out why a client does not connect
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -174,6 +174,7 @@ func serve() error {
 	go func() { errc <- srv.Serve(ln) }()
 	go d.scheduler(d.quit)
 	go d.updateLoop(d.quit)
+	d.startConnectors()
 	cleanOldExe()
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
@@ -189,6 +190,7 @@ func serve() error {
 	defer cancel()
 	_ = srv.Shutdown(ctx)
 	stopAllProcs()
+	d.stopConnectors()
 	_ = os.Remove(path("state.json"))
 	if d.restart.Load() {
 		lg.Printf("starting a new copy")

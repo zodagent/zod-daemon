@@ -59,6 +59,11 @@ func (d *Daemon) handleRPC(ctx context.Context, m rpcRequest) map[string]any {
 			}
 			list = append(list, map[string]any{"name": t.Name, "description": t.Desc, "inputSchema": schema(t.Spec)})
 		}
+		if !d.paused.Load() {
+			for _, t := range d.connectorTools() {
+				list = append(list, t)
+			}
+		}
 		return rpcResult(m.ID, map[string]any{"tools": list})
 	case m.Method == "tools/call":
 		var p struct {
@@ -78,6 +83,11 @@ func (d *Daemon) handleRPC(ctx context.Context, m rpcRequest) map[string]any {
 func (d *Daemon) callTool(ctx context.Context, name string, args map[string]any) map[string]any {
 	t, ok := toolByName(name)
 	if !ok {
+		if !d.paused.Load() {
+			if r, isConn := d.callConnector(ctx, name, args); isConn {
+				return r
+			}
+		}
 		return textOut(map[string]any{"error": "no tool " + name}, true)
 	}
 	if d.paused.Load() {
