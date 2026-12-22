@@ -53,7 +53,10 @@ func (d *Daemon) handleRPC(ctx context.Context, m rpcRequest) map[string]any {
 		return rpcResult(m.ID, map[string]any{})
 	case m.Method == "tools/list":
 		list := make([]any, 0, len(tools))
-		for _, t := range tools {
+		for _, t := range allTools() {
+			if !d.groupOn(t.Group) { // a switched-off group is not offered at all
+				continue
+			}
 			list = append(list, map[string]any{"name": t.Name, "description": t.Desc, "inputSchema": schema(t.Spec)})
 		}
 		return rpcResult(m.ID, map[string]any{"tools": list})
@@ -79,6 +82,16 @@ func (d *Daemon) callTool(ctx context.Context, name string, args map[string]any)
 	}
 	if d.paused.Load() {
 		return textOut(map[string]any{"error": "the Zod daemon is paused: tools are off (zod-daemon resume)"}, true)
+	}
+	if !d.groupOn(t.Group) {
+		return textOut(map[string]any{"error": "access to " + t.Group + " is switched off on this daemon (on this computer: zod-daemon access " + t.Group + " on)"}, true)
+	}
+	if t.Local != nil {
+		v, err := t.Local(d, ctx, args)
+		if err != nil {
+			return textOut(map[string]any{"error": err.Error()}, true)
+		}
+		return textOut(v, false)
 	}
 	if t.Cmd == "" { // browser_status
 		d.mu.Lock()

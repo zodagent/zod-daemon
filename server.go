@@ -120,7 +120,7 @@ func (d *Daemon) status() map[string]any {
 	}
 	return map[string]any{
 		"ok": true, "app": "zod-daemon", "version": Version, "port": d.port, "paused": d.paused.Load(),
-		"uptimeSeconds": int(time.Since(d.started).Seconds()), "extension": ext, "tools": len(tools), "tasks": len(loadTasks()),
+		"uptimeSeconds": int(time.Since(d.started).Seconds()), "extension": ext, "tools": len(allTools()), "tasks": len(loadTasks()), "access": map[string]any{"browser": true, "files": d.groupOn("files"), "shell": d.groupOn("shell")},
 	}
 }
 

@@ -140,8 +140,8 @@ func TestPairingForAllowedPage(t *testing.T) {
 func TestMCPToolsThroughTheExtensionAndPause(t *testing.T) {
 	d, srv := testDaemon(t)
 	list := mcp(t, srv, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
-	if n := len(list["result"].(map[string]any)["tools"].([]any)); n != len(tools) {
-		t.Fatalf("tools/list gave %d, want %d", n, len(tools))
+	if n := len(list["result"].(map[string]any)["tools"].([]any)); n != len(allTools()) {
+		t.Fatalf("tools/list gave %d, want %d", n, len(allTools()))
 	}
 	// no Chrome yet: a clear message, not a hang
 	r := mcp(t, srv, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"browser_tabs","arguments":{}}}`)

@@ -1,46 +1,52 @@
 package main
 
-import "strings"
+import (
+	"context"
+	"strings"
+)
 
 // tool is one browser tool: the MCP name, the command sent to the extension, a compact argument spec, the description and the timeout.
 // The names, commands and arguments are the same as the extension's own bridge (zod-browser-extension/bridge), so any agent keeps working.
 type tool struct {
 	Name, Cmd, Spec, Desc string
 	TimeoutMs             int
+	// Group is "browser" (through the extension), "files" or "shell" (done by the daemon itself, Local). Access to files and shell is a switch.
+	Group string
+	Local func(d *Daemon, ctx context.Context, args map[string]any) (any, error)
 }
 
 const tab = "tabId:n?"
 
 var tools = []tool{
-	{"browser_status", "", "", "Whether the Chrome extension is connected to this daemon.", 0},
-	{"browser_tabs", "tabs", "", "The tabs open in the person's browser: id, title, address, which is active.", 0},
-	{"browser_open", "open", "url:s foreground:b?", "Open an address in a new tab of YOUR OWN browser window and work in it. Returns its tab id. foreground: true opens it in the person's window instead.", 45000},
-	{"browser_navigate", "navigate", "url:s? action:s? " + tab, "Go to an address in a tab, or back, forward, reload with action.", 45000},
-	{"browser_snapshot", "snapshot", tab + " maxText:n? maxElements:n?", "Read the page: its text and a numbered list of what can be clicked or typed into (use the numbers as ref). Do this before acting.", 0},
-	{"browser_find", "find", "query:s limit:n? " + tab, "Find text on the page (visible text, labels, placeholders) and get a ref for what holds it.", 0},
-	{"browser_wait_for", "waitfor", "text:s? textGone:s? selector:s? url:s? seconds:n? " + tab, "Wait until the page shows text, loses textGone, has a CSS selector, or its address contains url (up to seconds, default 10, at most 20).", 25000},
-	{"browser_hover", "hover", "ref:n " + tab, "Move the pointer over an element by its ref.", 0},
-	{"browser_fill", "fill", "fields:o " + tab, "Fill several form fields at once: fields is a list of { ref, value } or { ref, checked }.", 0},
-	{"browser_eval", "eval", "code:s " + tab, "Run JavaScript inside the page (the body of an async function; `return` the result). It runs as the person, in their logged-in page.", 0},
-	{"browser_activate", "activate", "tabId:n", "Bring a tab to the front and work in it.", 0},
-	{"browser_screenshot", "screenshot", tab, "A picture of the tab as it looks now (the browser window). Takes no focus.", 0},
-	{"browser_click", "click", "ref:n? x:n? y:n? picture:b? button:s? double:b? force:b? label:s? " + tab, "Click an element by its ref (from browser_snapshot or browser_find), or at a point x, y. Returns the page after.", 0},
-	{"browser_type", "type", "ref:n text:s clear:b? submit:b? label:s? " + tab, "Type into a field by its ref the way a keyboard does. clear (default) replaces; submit presses Enter afterwards.", 0},
-	{"browser_select", "select", "ref:n value:s " + tab, "Choose an option in a dropdown by its ref, by value or visible text.", 0},
-	{"browser_press", "press", "key:s " + tab, "Press a key or combination (Enter, Escape, Tab, ArrowDown, Control+a, ...) where the focus is.", 0},
-	{"browser_scroll", "scroll", "direction:s amount:n? ref:n? " + tab, "Scroll: direction up, down, top, bottom, or \"to\" with a ref to bring that element into view.", 0},
-	{"browser_wait", "wait", "seconds:n " + tab, "Wait up to 10 seconds for a page to settle, then say what is on screen.", 15000},
-	{"browser_close_tab", "close", "tabId:n", "Close a tab.", 0},
-	{"browser_tab_actions", "tabop", "op:s tabId:n index:n? windowId:n? zoom:n?", "Manage one tab: op pin, unpin, mute, unmute, duplicate, reload, discard, move (index, windowId) or zoom (zoom: 1 is normal).", 0},
-	{"browser_windows", "windows", "op:s windowId:n? url:s? state:s? width:n? height:n? left:n? top:n?", "Windows: op list, create, focus, state (normal, minimized, maximized, fullscreen), resize or close.", 0},
-	{"browser_tab_groups", "groups", "op:s tabIds:a? groupId:n? title:s? color:s? collapsed:b?", "Chrome's tab groups: op list, add, update or ungroup.", 0},
-	{"browser_bookmarks", "bookmarks", "op:s q:s? id:s? url:s? title:s? parentId:s? depth:n? limit:n?", "Bookmarks: op search, recent, tree, add, update or remove.", 0},
-	{"browser_history", "history", "op:s q:s? days:n? limit:n? url:s?", "History: op search (q, days, limit) or delete (url).", 0},
-	{"browser_downloads", "downloads", "op:s id:n? url:s? filename:s? q:s? limit:n?", "Downloads: op list, start, cancel, pause, resume, show or open.", 0},
-	{"browser_recently_closed", "recent", "op:s sessionId:s? limit:n?", "Recently closed tabs and windows: op list or restore.", 0},
+	{"browser_status", "", "", "Whether the Chrome extension is connected to this daemon.", 0, "browser", nil},
+	{"browser_tabs", "tabs", "", "The tabs open in the person's browser: id, title, address, which is active.", 0, "browser", nil},
+	{"browser_open", "open", "url:s foreground:b?", "Open an address in a new tab of YOUR OWN browser window and work in it. Returns its tab id. foreground: true opens it in the person's window instead.", 45000, "browser", nil},
+	{"browser_navigate", "navigate", "url:s? action:s? " + tab, "Go to an address in a tab, or back, forward, reload with action.", 45000, "browser", nil},
+	{"browser_snapshot", "snapshot", tab + " maxText:n? maxElements:n?", "Read the page: its text and a numbered list of what can be clicked or typed into (use the numbers as ref). Do this before acting.", 0, "browser", nil},
+	{"browser_find", "find", "query:s limit:n? " + tab, "Find text on the page (visible text, labels, placeholders) and get a ref for what holds it.", 0, "browser", nil},
+	{"browser_wait_for", "waitfor", "text:s? textGone:s? selector:s? url:s? seconds:n? " + tab, "Wait until the page shows text, loses textGone, has a CSS selector, or its address contains url (up to seconds, default 10, at most 20).", 25000, "browser", nil},
+	{"browser_hover", "hover", "ref:n " + tab, "Move the pointer over an element by its ref.", 0, "browser", nil},
+	{"browser_fill", "fill", "fields:o " + tab, "Fill several form fields at once: fields is a list of { ref, value } or { ref, checked }.", 0, "browser", nil},
+	{"browser_eval", "eval", "code:s " + tab, "Run JavaScript inside the page (the body of an async function; `return` the result). It runs as the person, in their logged-in page.", 0, "browser", nil},
+	{"browser_activate", "activate", "tabId:n", "Bring a tab to the front and work in it.", 0, "browser", nil},
+	{"browser_screenshot", "screenshot", tab, "A picture of the tab as it looks now (the browser window). Takes no focus.", 0, "browser", nil},
+	{"browser_click", "click", "ref:n? x:n? y:n? picture:b? button:s? double:b? force:b? label:s? " + tab, "Click an element by its ref (from browser_snapshot or browser_find), or at a point x, y. Returns the page after.", 0, "browser", nil},
+	{"browser_type", "type", "ref:n text:s clear:b? submit:b? label:s? " + tab, "Type into a field by its ref the way a keyboard does. clear (default) replaces; submit presses Enter afterwards.", 0, "browser", nil},
+	{"browser_select", "select", "ref:n value:s " + tab, "Choose an option in a dropdown by its ref, by value or visible text.", 0, "browser", nil},
+	{"browser_press", "press", "key:s " + tab, "Press a key or combination (Enter, Escape, Tab, ArrowDown, Control+a, ...) where the focus is.", 0, "browser", nil},
+	{"browser_scroll", "scroll", "direction:s amount:n? ref:n? " + tab, "Scroll: direction up, down, top, bottom, or \"to\" with a ref to bring that element into view.", 0, "browser", nil},
+	{"browser_wait", "wait", "seconds:n " + tab, "Wait up to 10 seconds for a page to settle, then say what is on screen.", 15000, "browser", nil},
+	{"browser_close_tab", "close", "tabId:n", "Close a tab.", 0, "browser", nil},
+	{"browser_tab_actions", "tabop", "op:s tabId:n index:n? windowId:n? zoom:n?", "Manage one tab: op pin, unpin, mute, unmute, duplicate, reload, discard, move (index, windowId) or zoom (zoom: 1 is normal).", 0, "browser", nil},
+	{"browser_windows", "windows", "op:s windowId:n? url:s? state:s? width:n? height:n? left:n? top:n?", "Windows: op list, create, focus, state (normal, minimized, maximized, fullscreen), resize or close.", 0, "browser", nil},
+	{"browser_tab_groups", "groups", "op:s tabIds:a? groupId:n? title:s? color:s? collapsed:b?", "Chrome's tab groups: op list, add, update or ungroup.", 0, "browser", nil},
+	{"browser_bookmarks", "bookmarks", "op:s q:s? id:s? url:s? title:s? parentId:s? depth:n? limit:n?", "Bookmarks: op search, recent, tree, add, update or remove.", 0, "browser", nil},
+	{"browser_history", "history", "op:s q:s? days:n? limit:n? url:s?", "History: op search (q, days, limit) or delete (url).", 0, "browser", nil},
+	{"browser_downloads", "downloads", "op:s id:n? url:s? filename:s? q:s? limit:n?", "Downloads: op list, start, cancel, pause, resume, show or open.", 0, "browser", nil},
+	{"browser_recently_closed", "recent", "op:s sessionId:s? limit:n?", "Recently closed tabs and windows: op list or restore.", 0, "browser", nil},
 }
 
-var kinds = map[string]string{"n": "number", "s": "string", "b": "boolean", "a": "array", "o": "array"}
+var kinds = map[string]string{"n": "number", "s": "string", "b": "boolean", "a": "array", "o": "array", "m": "object"}
 
 // schema turns "name:type" (n number, s string, b boolean, a array of numbers, o array of objects; a trailing ? is optional) into a JSON schema.
 func schema(spec string) map[string]any {
@@ -55,6 +61,8 @@ func schema(spec string) map[string]any {
 			props[name] = map[string]any{"type": "array", "items": map[string]any{"type": "number"}}
 		case "o":
 			props[name] = map[string]any{"type": "array", "items": map[string]any{"type": "object"}}
+		case "m":
+			props[name] = map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}}
 		default:
 			props[name] = map[string]any{"type": kinds[t]}
 		}
@@ -69,8 +77,18 @@ func schema(spec string) map[string]any {
 	return out
 }
 
-func toolByName(name string) (tool, bool) {
+// allTools is the browser tools plus the files and shell tools.
+func allTools() []tool {
+	out := make([]tool, 0, len(tools)+len(localTools))
 	for _, t := range tools {
+		t.Group = "browser"
+		out = append(out, t)
+	}
+	return append(out, localTools...)
+}
+
+func toolByName(name string) (tool, bool) {
+	for _, t := range allTools() {
 		if t.Name == name {
 			return t, true
 		}

@@ -34,6 +34,7 @@ const help = `zod-daemon ` + "%s" + ` : tools, an MCP server and a control API f
   zod-daemon tools              list the browser tools it offers
   zod-daemon mcp                MCP over stdio for an MCP client (starts the daemon if needed)
   zod-daemon autostart on|off|status   start at login
+  zod-daemon access [files|shell on|off]   whether the daemon's file and shell tools are on
   zod-daemon runtime install|use|status|remove   the JavaScript runtime (Bun) that runs routines
   zod-daemon task add|list|run|logs|enable|disable|remove   routines the daemon runs on a schedule
   zod-daemon serve              run in the foreground (what services use)
@@ -75,8 +76,12 @@ func main() {
 	case "logs":
 		err = cliLogs(args)
 	case "tools":
-		for _, t := range tools {
-			fmt.Printf("%-26s %s\n", t.Name, t.Desc)
+		for _, t := range allTools() {
+			state := ""
+			if t.Group != "browser" && !accessOn(t.Group, false) {
+				state = " [switched off on this computer: zod-daemon access " + t.Group + " on]"
+			}
+			fmt.Printf("%-26s %s%s\n", t.Name, t.Desc, state)
 		}
 	case "mcp":
 		err = cliMCP()
@@ -84,6 +89,8 @@ func main() {
 		err = cliAutostart(args)
 	case "runtime":
 		err = cliRuntime(args)
+	case "access":
+		err = cliAccess(args)
 	case "task":
 		err = cliTask(args)
 	case "version", "--version", "-v":
@@ -141,6 +148,11 @@ func serve() error {
 	d.exposed = !isLoopback(host)
 	if d.exposed {
 		lg.Printf("WARNING: listening on %s, beyond this computer. Everything needs the admin token; put TLS in front of it (a reverse proxy).", host)
+		for _, g := range []string{"files", "shell"} {
+			if d.groupOn(g) {
+				lg.Printf("WARNING: %s access is ON while listening beyond this computer: anyone with the admin token can use it. Switch off with: zod-daemon access %s off", g, g)
+			}
+		}
 	}
 	srv := &http.Server{Handler: d.handler(), ReadHeaderTimeout: 10 * time.Second}
 	_ = saveState(State{PID: os.Getpid(), Port: port, Version: Version, Started: time.Now().Format(time.RFC3339)})
@@ -162,6 +174,7 @@ func serve() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(ctx)
+	stopAllProcs()
 	_ = os.Remove(path("state.json"))
 	if d.restart.Load() {
 		lg.Printf("starting a new copy")

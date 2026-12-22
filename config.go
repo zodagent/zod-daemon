@@ -68,6 +68,9 @@ type Config struct {
 	Port int `json:"port"`
 	// Host is the address to listen on. The default 127.0.0.1 is this computer only; 0.0.0.0 is for a container or a server (see "exposed").
 	Host string `json:"host"`
+	// Files and Shell switch the daemon's file and shell tools. Unset means on for a daemon on this computer only, off once it listens beyond it.
+	Files *bool `json:"files,omitempty"`
+	Shell *bool `json:"shell,omitempty"`
 }
 
 // listenHost: ZOD_DAEMON_HOST, else the config file, else this computer only.
