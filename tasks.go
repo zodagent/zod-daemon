@@ -20,17 +20,20 @@ var sdkSource []byte
 
 // Task is a routine the daemon runs on a schedule: a JavaScript file run by Bun, with the daemon's tools at hand.
 type Task struct {
-	Name       string `json:"name"`
-	Script     string `json:"script"` // the file inside the task's own folder
-	Source     string `json:"source"` // where it was added from
-	Every      string `json:"every,omitempty"`
-	Daily      string `json:"daily,omitempty"` // HH:MM, local time
-	TimeoutSec int    `json:"timeoutSec"`
-	Enabled    bool   `json:"enabled"`
-	Created    string `json:"created"`
-	LastRun    string `json:"lastRun,omitempty"`
-	LastStatus string `json:"lastStatus,omitempty"`
-	LastMs     int64  `json:"lastMs,omitempty"`
+	Name       string    `json:"name"`
+	Script     string    `json:"script"` // the file inside the task's own folder
+	Source     string    `json:"source"` // where it was added from
+	Every      string    `json:"every,omitempty"`
+	Daily      string    `json:"daily,omitempty"`    // HH:MM, local time
+	Sched      *Schedule `json:"schedule,omitempty"` // the web app's own schedule shape (once, interval, weekly, monthly); used instead of Every and Daily when set
+	Title      string    `json:"title,omitempty"`
+	What       string    `json:"what,omitempty"`
+	TimeoutSec int       `json:"timeoutSec"`
+	Enabled    bool      `json:"enabled"`
+	Created    string    `json:"created"`
+	LastRun    string    `json:"lastRun,omitempty"`
+	LastStatus string    `json:"lastStatus,omitempty"`
+	LastMs     int64     `json:"lastMs,omitempty"`
 }
 
 // Run is the record of one run.
@@ -133,6 +136,9 @@ func due(t Task, now time.Time) bool {
 	if last.Before(created) {
 		last = created
 	}
+	if t.Sched != nil {
+		return t.Sched.due(parseTime(t.LastRun), created, now)
+	}
 	switch {
 	case t.Every != "":
 		d, err := parseEvery(t.Every)
@@ -159,6 +165,9 @@ func nextRun(t Task, now time.Time) time.Time {
 	last := parseTime(t.LastRun)
 	if c := parseTime(t.Created); last.Before(c) {
 		last = c
+	}
+	if t.Sched != nil {
+		return t.Sched.nextRun(parseTime(t.LastRun), parseTime(t.Created), now)
 	}
 	if t.Every != "" {
 		if d, err := parseEvery(t.Every); err == nil {

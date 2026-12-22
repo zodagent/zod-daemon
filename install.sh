@@ -2,7 +2,7 @@
 # Install the Zod daemon on Linux or macOS:
 #   curl -fsSL https://github.com/zodagent/zod-daemon/releases/latest/download/install.sh | sh
 # It downloads the binary for this computer, checks its SHA-256, puts it in ~/.local/bin, starts it at login and starts it now.
-# Options (environment): ZOD_DAEMON_VERSION=v0.5.0  ZOD_DAEMON_BIN_DIR=/some/dir  ZOD_DAEMON_BASE_URL=<where the files are>  ZOD_DAEMON_NO_AUTOSTART=1  ZOD_DAEMON_NO_EXTENSION=1
+# Options (environment): ZOD_DAEMON_VERSION=v0.5.0  ZOD_DAEMON_BIN_DIR=/some/dir  ZOD_DAEMON_BASE_URL=<where the files are>  ZOD_DAEMON_NO_AUTOSTART=1  ZOD_DAEMON_NO_EXTENSION=1  ZOD_DAEMON_NO_OPEN=1
 set -eu
 
 REPO="zodagent/zod-daemon"
@@ -59,6 +59,11 @@ if [ -z "${ZOD_DAEMON_NO_AUTOSTART:-}" ]; then
   "$BIN_DIR/zod-daemon" autostart on || say "Could not set start at login; run: zod-daemon autostart on"
 fi
 "$BIN_DIR/zod-daemon" start
+
+# the Zod web app, already paired with this daemon (ZOD_DAEMON_NO_OPEN=1 skips it)
+if [ -z "${ZOD_DAEMON_NO_OPEN:-}" ]; then
+  "$BIN_DIR/zod-daemon" open || true
+fi
 
 # the Chrome extension: download it, open Chrome at chrome://extensions and put its folder on the clipboard (Chrome keeps the last two clicks for you)
 if [ -z "${ZOD_DAEMON_NO_EXTENSION:-}" ]; then

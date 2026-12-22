@@ -54,6 +54,19 @@ claude mcp add --scope user zod-daemon -- zod-daemon mcp
 
 Over HTTP: `POST http://127.0.0.1:<port>/mcp` with `Authorization: Bearer <zod-daemon token>` and one JSON-RPC message per request. The port is in `zod-daemon status`.
 
+## The Zod web app
+
+The [web app](https://zodagent.github.io/zod-pwa/) runs entirely in your browser. Pair it with the daemon and its chat can use your Chrome, your files and a terminal (each change asks first, as Settings says), and routines run on schedule even when the page is closed.
+
+```bash
+zod-daemon open      # opens the web app, already paired with this daemon (--print shows the link)
+zod-daemon pair      # a one-time code and the same link
+```
+
+- The link carries a one-time code (after the `#`, which no server ever sees); the app trades it for access and keeps that in this browser. The daemon allows only the web app's own address by default (`zod-daemon origin add <address>` for another), and a page still needs the code.
+- Chrome asks once to let a web page reach "other apps and services on this device". That is the page talking to this daemon on 127.0.0.1.
+- Routines are written in the app (a file with `// when — what` and one function). The daemon runs them with Bun on the app's own schedules (by hand, once, every N minutes, on days at a time, monthly), as `zod.<group>.<name>(args)` calls of its tools, for example `zod.browser.tabs()`. The task API the app uses: `POST /api/daemon/tasks/save|set|remove|run`, `GET /api/daemon/tasks/log`.
+
 ## Updates, and the Chrome extension
 
 **The daemon updates itself.** A few minutes after it starts, and every six hours, it looks for a newer release. It installs one only if the release's `checksums.txt` carries a valid **ed25519 signature** from the owner's key (the public key is built into the program), the binary matches its signed checksum, and no routine or background command is running. Then it restarts into the new version. A bad signature, a changed file or an unsigned release changes nothing.

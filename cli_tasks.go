@@ -155,6 +155,9 @@ func taskAdd(a []string) error {
 }
 
 func scheduleText(t Task) string {
+	if t.Sched != nil {
+		return t.Sched.text()
+	}
 	if t.Every != "" {
 		return "every " + t.Every
 	}

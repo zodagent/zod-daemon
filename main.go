@@ -27,7 +27,8 @@ const help = `zod-daemon ` + "%s" + ` : tools, an MCP server and a control API f
   zod-daemon status [--json] [--check]   is it running, on which port, is Chrome connected, paused or not (--check exits 1 when it is not running)
   zod-daemon pause              switch the tools off but keep the daemon running
   zod-daemon resume             switch the tools on again
-  zod-daemon pair               a one-time code to pair a web page (the Zod PWA) with this daemon
+  zod-daemon pair               a one-time code, and a link, to pair the Zod web app with this daemon
+  zod-daemon open               open the Zod web app in your browser, already paired (--print shows the link)
   zod-daemon origin add|remove|list [address]   which web pages may call the control API
   zod-daemon token              print the admin token (for MCP clients and scripts)
   zod-daemon logs [-f] [-n N]   show the log (-f follows it)
@@ -69,6 +70,8 @@ func main() {
 		err = cliSimple(cmd)
 	case "pair":
 		err = cliPair()
+	case "open":
+		err = cliOpen(args)
 	case "origin":
 		err = cliOrigin(args)
 	case "token":
@@ -374,7 +377,7 @@ func cliPair() error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("pairing code: %v\nType it in the Zod PWA within 5 minutes. The daemon is at http://127.0.0.1:%v\n", out["code"], loadStatePort())
+	fmt.Printf("pairing code: %v  (works once, for 5 minutes)\nOr open the web app already paired: %s\n", out["code"], appLink(loadStatePort(), fmt.Sprint(out["code"])))
 	return nil
 }
 

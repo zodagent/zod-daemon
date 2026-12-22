@@ -153,9 +153,17 @@ func writeAtomic(p string, b []byte, mode os.FileMode) error {
 	return os.Rename(tmp, p)
 }
 
+// appOrigins are the pages that may ask this daemon for a pairing: the Zod web app. A page still needs the one-time code from `zod-daemon pair`.
+var appOrigins = []string{"https://zodagent.github.io"}
+
 func originAllowed(origin string, c Config) bool {
 	if origin == "" || strings.HasPrefix(origin, "chrome-extension://") {
 		return true
+	}
+	for _, o := range appOrigins {
+		if strings.EqualFold(o, origin) {
+			return true
+		}
 	}
 	for _, o := range c.Origins {
 		if strings.EqualFold(strings.TrimRight(o, "/"), strings.TrimRight(origin, "/")) {

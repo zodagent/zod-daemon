@@ -93,6 +93,10 @@ func (d *Daemon) handler() http.Handler {
 	mux.HandleFunc("/api/daemon/extension/announce", d.guard(true, d.post(func() any { d.announceExtension(); return map[string]any{"ok": true} })))
 	mux.HandleFunc("/api/daemon/tasks", d.guard(true, d.tasksList))
 	mux.HandleFunc("/api/daemon/tasks/run", d.guard(true, d.tasksRun))
+	mux.HandleFunc("/api/daemon/tasks/save", d.guard(true, d.tasksSave))
+	mux.HandleFunc("/api/daemon/tasks/set", d.guard(true, d.tasksSet))
+	mux.HandleFunc("/api/daemon/tasks/remove", d.guard(true, d.tasksRemove))
+	mux.HandleFunc("/api/daemon/tasks/log", d.guard(true, d.tasksLog))
 	mux.HandleFunc("/mcp", d.guard(true, d.mcpHTTP))
 	if os.Getenv("ZOD_DAEMON_DEBUG") != "" { // every request in the log, for finding out why a client does not connect
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -400,7 +404,7 @@ func (d *Daemon) tasksList(w http.ResponseWriter, r *http.Request) {
 		if nx := nextRun(t, now); !nx.IsZero() {
 			n = nx.Format(time.RFC3339)
 		}
-		list = append(list, map[string]any{"name": t.Name, "schedule": scheduleText(t), "enabled": t.Enabled, "lastRun": t.LastRun, "lastStatus": t.LastStatus, "lastMs": t.LastMs, "nextRun": n, "timeoutSec": t.TimeoutSec})
+		list = append(list, map[string]any{"name": t.Name, "title": t.Title, "what": t.What, "scheduleSpec": t.Sched, "schedule": scheduleText(t), "enabled": t.Enabled, "lastRun": t.LastRun, "lastStatus": t.LastStatus, "lastMs": t.LastMs, "nextRun": n, "timeoutSec": t.TimeoutSec})
 	}
 	bun, ok := findBun()
 	writeJSON(w, 200, map[string]any{"ok": true, "tasks": list, "runtime": map[string]any{"installed": ok, "path": bun}})

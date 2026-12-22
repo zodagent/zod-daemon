@@ -40,6 +40,7 @@ try {
   }
   if (-not $env:ZOD_DAEMON_NO_AUTOSTART) { & $exe autostart on }
   & $exe start
+  if (-not $env:ZOD_DAEMON_NO_OPEN) { try { & $exe open } catch {} }
   if (-not $env:ZOD_DAEMON_NO_EXTENSION) {
     # the Chrome extension: download it, open Chrome at chrome://extensions and put its folder on the clipboard
     try { & $exe extension install } catch { Write-Host 'Could not prepare the extension; later: zod-daemon extension install' }
