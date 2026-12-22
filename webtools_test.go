@@ -9,7 +9,7 @@ import (
 )
 
 func TestTextOfHTMLDropsScriptsAndKeepsParagraphs(t *testing.T) {
-	got := textOfHTML(`<html><head><title>x</title><style>a{}</style></head><body><h1>Hello</h1><script>evil()</script><p>One &amp; two</p><p>Three</p></body></html>`)
+	got := textOfHTML(`<html><head><title>x</title><style>a{}</style><script>var t="</style>"</script></head><body><h1>Hello</h1><script>evil()</script><p>One &amp; two</p><p>Three</p></body></html>`)
 	if strings.Contains(got, "evil") || strings.Contains(got, "a{}") || !strings.Contains(got, "Hello") || !strings.Contains(got, "One & two") {
 		t.Fatalf("got %q", got)
 	}

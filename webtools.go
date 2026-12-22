@@ -19,7 +19,14 @@ import (
 // Addresses on this computer or its network are refused, so a page cannot be used to reach local services.
 
 var (
-	reScript = regexp.MustCompile(`(?is)<(script|style|noscript|svg|head)\b.*?</(script|style|noscript|svg|head)>`)
+	// one expression per tag: RE2 has no back-references, so a combined one would end <head> at the </style> inside it
+	reDrop = func() []*regexp.Regexp {
+		var out []*regexp.Regexp
+		for _, t := range []string{"script", "style", "noscript", "svg", "head", "template"} {
+			out = append(out, regexp.MustCompile(`(?is)<`+t+`(\s[^>]*)?>.*?</`+t+`>`))
+		}
+		return out
+	}()
 	reBlock  = regexp.MustCompile(`(?i)</?(p|div|br|li|ul|ol|h[1-6]|tr|table|section|article|header|footer|pre|blockquote)[^>]*>`)
 	reTag    = regexp.MustCompile(`(?s)<[^>]+>`)
 	reSpaces = regexp.MustCompile(`[ \t\r\f\v]+`)
@@ -57,7 +64,10 @@ func safeClient() *http.Client {
 }
 
 func textOfHTML(src string) string {
-	s := reScript.ReplaceAllString(src, " ")
+	s := src
+	for _, re := range reDrop {
+		s = re.ReplaceAllString(s, " ")
+	}
 	s = reBlock.ReplaceAllString(s, "\n")
 	s = reTag.ReplaceAllString(s, "")
 	s = html.UnescapeString(s)
