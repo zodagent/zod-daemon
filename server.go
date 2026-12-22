@@ -34,6 +34,7 @@ type result struct {
 // Daemon is the running process: the extension link, the control API and the MCP endpoint.
 type Daemon struct {
 	admin    string
+	exposed  bool   // listening beyond this computer: the extension must present the admin token, nothing is handed out
 	extToken string // the pairing token the extension reads from /api/browser; new for every run
 	port     int
 	started  time.Time
@@ -75,6 +76,10 @@ func (d *Daemon) handler() http.Handler {
 		writeJSON(w, 200, map[string]any{"ok": true, "app": "zod-bridge", "daemon": true, "version": Version, "enabled": !d.paused.Load(), "connected": connected})
 	}))
 	mux.HandleFunc("/api/browser", d.guard(false, func(w http.ResponseWriter, r *http.Request) {
+		if d.exposed && !d.isAdmin(r) { // on a network the pairing token is not given to whoever asks
+			writeJSON(w, 401, map[string]any{"ok": false, "error": "this daemon is on a network: use its admin token (zod-daemon token) as the extension's token"})
+			return
+		}
 		writeJSON(w, 200, map[string]any{"ok": true, "token": d.extToken, "enabled": !d.paused.Load(), "bridge": true})
 	}))
 	mux.HandleFunc("/api/pair", d.guard(false, d.pair))
@@ -215,7 +220,8 @@ func (d *Daemon) wsExtension(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "expected a WebSocket", http.StatusBadRequest) // the extension probes the address with a plain request first: 400 means the token is right
 		return
 	}
-	if subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("token")), []byte(d.extToken)) != 1 {
+	given := []byte(r.URL.Query().Get("token"))
+	if subtle.ConstantTimeCompare(given, []byte(d.extToken)) != 1 && subtle.ConstantTimeCompare(given, []byte(d.admin)) != 1 {
 		http.Error(w, "wrong pairing token", http.StatusUnauthorized)
 		return
 	}
@@ -350,14 +356,14 @@ func (d *Daemon) relay(ctx context.Context, cmd string, args map[string]any, tim
 	}
 }
 
-func listen(preferred int) (net.Listener, int, error) {
+func listen(host string, preferred int) (net.Listener, int, error) {
 	if preferred > 0 {
-		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", preferred))
+		ln, err := net.Listen("tcp", net.JoinHostPort(host, fmt.Sprint(preferred)))
 		return ln, preferred, err
 	}
 	var last error
 	for p := 8780; p <= 8789; p++ {
-		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", p))
+		ln, err := net.Listen("tcp", net.JoinHostPort(host, fmt.Sprint(p)))
 		if err == nil {
 			return ln, p, nil
 		}

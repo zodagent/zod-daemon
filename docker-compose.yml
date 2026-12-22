@@ -1,0 +1,16 @@
+# docker compose up -d
+# Set a token first (32+ characters):  export ZOD_DAEMON_TOKEN=$(openssl rand -hex 24)
+services:
+  zod-daemon:
+    image: ghcr.io/zodagent/zod-daemon:latest
+    build: .
+    restart: unless-stopped
+    environment:
+      ZOD_DAEMON_TOKEN: ${ZOD_DAEMON_TOKEN:?set ZOD_DAEMON_TOKEN to 32 or more characters}
+    ports:
+      # on the host's own loopback only; to reach it from other computers put a TLS reverse proxy (Caddy, nginx) in front instead of opening the port
+      - "127.0.0.1:8785:8785"
+    volumes:
+      - zod-daemon-data:/data
+volumes:
+  zod-daemon-data:

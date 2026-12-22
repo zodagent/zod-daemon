@@ -1,0 +1,7 @@
+dist/
+.git/
+.github/
+*.md
+install.sh
+install.ps1
+build.sh

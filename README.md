@@ -34,6 +34,7 @@ zod-daemon pair                       one-time code to pair a web page (the Zod 
 zod-daemon origin add|remove|list     which web pages may call the control API
 zod-daemon token                      the admin token, for scripts and MCP clients
 zod-daemon tools                      the tools it offers
+zod-daemon status --check             exits 1 when it is not running (container health checks)
 zod-daemon mcp                        MCP over stdio (starts the daemon if needed)
 ```
 
@@ -47,9 +48,23 @@ claude mcp add --scope user zod-daemon -- zod-daemon mcp
 
 Over HTTP: `POST http://127.0.0.1:<port>/mcp` with `Authorization: Bearer <zod-daemon token>` and one JSON-RPC message per request. The port is in `zod-daemon status`.
 
+## Run it in Docker (servers and deployments)
+
+```bash
+export ZOD_DAEMON_TOKEN=$(openssl rand -hex 24)     # 32 or more characters; keep it
+docker compose up -d                                # uses ghcr.io/zodagent/zod-daemon, or build with: docker build -t zod-daemon .
+docker exec zod-daemon zod-daemon status            # the CLI works inside the container
+```
+
+- The container listens on `0.0.0.0:8785` and the compose file publishes it on the host's loopback only. To reach it from other computers, put a TLS reverse proxy (Caddy or nginx) in front. Never publish the port to the internet without TLS.
+- On a network the daemon is stricter: the extension's pairing token is **not** handed out, and every request needs the admin token (`ZOD_DAEMON_TOKEN`, or `docker exec zod-daemon zod-daemon token`).
+- To connect your Chrome to a daemon in a container or on a server, open the Zod Browser extension's popup, **Advanced**, and set the address (for example `https://daemon.example.com`) and the admin token.
+- State (token file, config, log) is in the `/data` volume. Settings by environment: `ZOD_DAEMON_HOST`, `ZOD_DAEMON_PORT`, `ZOD_DAEMON_TOKEN`, `ZOD_DAEMON_DIR`.
+- A container has no Chrome, so today the browser tools only work through a remote extension connection like the one above. Routines, files and shell tools (not built yet) are what a server deployment is for.
+
 ## How it is safe
 
-- Listens on `127.0.0.1` only.
+- Listens on `127.0.0.1` only, unless you set `ZOD_DAEMON_HOST` (the container does). Beyond this computer it hands out nothing and every request needs the admin token.
 - The control API and `/mcp` need the admin token (a 0600 file in the daemon's folder, never served over HTTP).
 - A web page may call it only if you allowed its address (`zod-daemon origin add https://...`) and then paired it with a one-time code. Any other page gets 403, even with the token.
 - The extension pairs with a token that changes every run and only hands out to the extension.

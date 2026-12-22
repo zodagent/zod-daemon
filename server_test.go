@@ -202,3 +202,48 @@ func TestQuitAndRestartFlags(t *testing.T) {
 		t.Fatal("restart must ask for a new copy")
 	}
 }
+
+func TestExposedModeHandsNothingOut(t *testing.T) {
+	d, srv := testDaemon(t)
+	d.exposed = true
+	// on a network the pairing token is not given to whoever asks
+	if code, out := do(t, "GET", srv.URL+"/api/browser", "", "", ""); code != 401 || out["token"] != nil {
+		t.Fatalf("exposed daemon handed out a token: %d %v", code, out)
+	}
+	// the extension, with the admin token pasted in, reads it and connects with it
+	if code, _ := do(t, "GET", srv.URL+"/api/browser", d.admin, "chrome-extension://abc", ""); code != 200 {
+		t.Fatalf("admin token must work: %d", code)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/zod-browser?token="+d.admin, &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {"chrome-extension://abc"}}})
+	if err != nil {
+		t.Fatalf("the admin token must open the socket: %v", err)
+	}
+	conn.CloseNow()
+	// and a browser page from anywhere is still refused
+	if code, _ := do(t, "GET", srv.URL+"/api/daemon/status", d.admin, "https://evil.example", ""); code != 403 {
+		t.Fatalf("foreign page: %d", code)
+	}
+}
+
+func TestListenSettingsAndToken(t *testing.T) {
+	t.Setenv("ZOD_DAEMON_DIR", t.TempDir())
+	if listenHost(Config{}) != "127.0.0.1" || !isLoopback("127.0.0.1") || !isLoopback("::1") || isLoopback("0.0.0.0") || isLoopback("10.0.0.5") {
+		t.Fatal("host defaults or loopback detection wrong")
+	}
+	t.Setenv("ZOD_DAEMON_HOST", "0.0.0.0")
+	t.Setenv("ZOD_DAEMON_PORT", "8785")
+	if listenHost(Config{}) != "0.0.0.0" || listenPort(Config{Port: 9}) != 8785 {
+		t.Fatal("the environment must win")
+	}
+	t.Setenv("ZOD_DAEMON_TOKEN", "short")
+	if _, err := adminToken(); err == nil {
+		t.Fatal("a short token must be refused")
+	}
+	long := strings.Repeat("a", 40)
+	t.Setenv("ZOD_DAEMON_TOKEN", long)
+	if tok, err := adminToken(); err != nil || tok != long {
+		t.Fatalf("a long token must be used as given: %v %q", err, tok)
+	}
+}

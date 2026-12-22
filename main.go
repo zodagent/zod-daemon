@@ -24,7 +24,7 @@ const help = `zod-daemon ` + "%s" + ` : tools, an MCP server and a control API f
   zod-daemon start              start in the background (does nothing if it is already running)
   zod-daemon stop               stop it
   zod-daemon restart            stop and start it again
-  zod-daemon status [--json]    is it running, on which port, is Chrome connected, paused or not
+  zod-daemon status [--json] [--check]   is it running, on which port, is Chrome connected, paused or not (--check exits 1 when it is not running)
   zod-daemon pause              switch the tools off but keep the daemon running
   zod-daemon resume             switch the tools on again
   zod-daemon pair               a one-time code to pair a web page (the Zod PWA) with this daemon
@@ -38,6 +38,7 @@ const help = `zod-daemon ` + "%s" + ` : tools, an MCP server and a control API f
   zod-daemon version
 
 Files live in %s (set ZOD_DAEMON_DIR to change it).
+For a container or a server: ZOD_DAEMON_HOST=0.0.0.0  ZOD_DAEMON_PORT=8785  ZOD_DAEMON_TOKEN=<32+ characters>
 `
 
 func main() {
@@ -57,7 +58,7 @@ func main() {
 	case "restart":
 		err = cliRestart()
 	case "status":
-		err = cliStatus(has(args, "--json"))
+		err = cliStatus(has(args, "--json"), has(args, "--check"))
 	case "pause", "resume":
 		err = cliSimple(cmd)
 	case "pair":
@@ -124,14 +125,20 @@ func serve() error {
 	lg := log.New(io.MultiWriter(lf, os.Stderr), "", log.LstdFlags)
 	d := newDaemon(admin, func(f string, a ...any) { lg.Printf(f, a...) })
 
-	ln, port, err := listen(loadConfig().Port)
+	cfg := loadConfig()
+	host := listenHost(cfg)
+	ln, port, err := listen(host, listenPort(cfg))
 	if err != nil {
-		return fmt.Errorf("cannot listen on 127.0.0.1 (8780-8789 busy?): %w", err)
+		return fmt.Errorf("cannot listen on %s (8780-8789 busy?): %w", host, err)
 	}
 	d.port = port
+	d.exposed = !isLoopback(host)
+	if d.exposed {
+		lg.Printf("WARNING: listening on %s, beyond this computer. Everything needs the admin token; put TLS in front of it (a reverse proxy).", host)
+	}
 	srv := &http.Server{Handler: d.handler(), ReadHeaderTimeout: 10 * time.Second}
 	_ = saveState(State{PID: os.Getpid(), Port: port, Version: Version, Started: time.Now().Format(time.RFC3339)})
-	lg.Printf("zod-daemon %s listening on 127.0.0.1:%d", Version, port)
+	lg.Printf("zod-daemon %s listening on %s:%d", Version, host, port)
 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
@@ -294,9 +301,12 @@ func cliSimple(what string) error {
 	return nil
 }
 
-func cliStatus(asJSON bool) error {
+func cliStatus(asJSON, check bool) error {
 	st, ok := running()
 	if !ok {
+		if check {
+			return fmt.Errorf("not running") // for a container health check: a failing exit code
+		}
 		if asJSON {
 			fmt.Println(`{"running":false}`)
 		} else {

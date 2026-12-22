@@ -4,6 +4,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,6 +39,13 @@ func randomHex(n int) string {
 
 // adminToken is the secret the CLI, the PWA and MCP clients present. It lives in a 0600 file and is never served over HTTP.
 func adminToken() (string, error) {
+	// a deployment can hand the token in (a secret, an environment variable); it must be long enough to resist guessing
+	if t := strings.TrimSpace(os.Getenv("ZOD_DAEMON_TOKEN")); t != "" {
+		if len(t) < 32 {
+			return "", fmt.Errorf("ZOD_DAEMON_TOKEN must be at least 32 characters (try: openssl rand -hex 24)")
+		}
+		return t, nil
+	}
 	if err := ensureDir(); err != nil {
 		return "", err
 	}
@@ -57,6 +66,40 @@ type Config struct {
 	Origins []string `json:"origins"`
 	// Port is the preferred listening port; 0 means the first free of 8780-8789.
 	Port int `json:"port"`
+	// Host is the address to listen on. The default 127.0.0.1 is this computer only; 0.0.0.0 is for a container or a server (see "exposed").
+	Host string `json:"host"`
+}
+
+// listenHost: ZOD_DAEMON_HOST, else the config file, else this computer only.
+func listenHost(c Config) string {
+	if h := os.Getenv("ZOD_DAEMON_HOST"); h != "" {
+		return h
+	}
+	if c.Host != "" {
+		return c.Host
+	}
+	return "127.0.0.1"
+}
+
+// listenPort: ZOD_DAEMON_PORT, else the config file, else 0 (the first free of 8780-8789).
+func listenPort(c Config) int {
+	var p int
+	if v := os.Getenv("ZOD_DAEMON_PORT"); v != "" {
+		fmt.Sscan(v, &p)
+	}
+	if p > 0 {
+		return p
+	}
+	return c.Port
+}
+
+// isLoopback says whether a listen address only this computer can reach.
+func isLoopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func loadConfig() Config {
