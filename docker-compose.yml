@@ -4,6 +4,7 @@ services:
   zod-daemon:
     image: ghcr.io/zodagent/zod-daemon:latest
     build: .
+    container_name: zod-daemon
     restart: unless-stopped
     environment:
       ZOD_DAEMON_TOKEN: ${ZOD_DAEMON_TOKEN:?set ZOD_DAEMON_TOKEN to 32 or more characters}
