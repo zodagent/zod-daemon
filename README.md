@@ -2,7 +2,7 @@
 
 A small background program (one 7 MB binary, no runtime, written in Go) that gives Zod, and any [MCP](https://modelcontextprotocol.io) client, tools on your computer. Today it serves the **browser tools** through the [Zod Browser extension](https://github.com/zodagent/zod-browser-extension) (tabs, pages, forms, bookmarks, history, downloads, logged in as you). It has a command line, a local control API and an MCP endpoint, and it can start at login.
 
-**Status: early (0.1.0, pre-release).** Tested on Linux, including against the real Chrome extension. The macOS and Windows builds compile and are published, but nobody has run them yet; see [Not done yet](#not-done-yet).
+**Status: early (0.1.0).** Tested on Linux, including against the real Chrome extension. The macOS and Windows builds compile and are published, but nobody has run them yet; see [Not done yet](#not-done-yet).
 
 ## Install
 
