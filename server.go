@@ -89,6 +89,8 @@ func (d *Daemon) handler() http.Handler {
 	mux.HandleFunc("/api/daemon/quit", d.guard(true, d.post(func() any { d.stop(false); return map[string]any{"ok": true, "quitting": true} })))
 	mux.HandleFunc("/api/daemon/restart", d.guard(true, d.post(func() any { d.stop(true); return map[string]any{"ok": true, "restarting": true} })))
 	mux.HandleFunc("/api/daemon/pair-code", d.guard(true, d.post(func() any { return map[string]any{"ok": true, "code": d.newPairCode(), "seconds": 300} })))
+	mux.HandleFunc("/api/daemon/tasks", d.guard(true, d.tasksList))
+	mux.HandleFunc("/api/daemon/tasks/run", d.guard(true, d.tasksRun))
 	mux.HandleFunc("/mcp", d.guard(true, d.mcpHTTP))
 	if os.Getenv("ZOD_DAEMON_DEBUG") != "" { // every request in the log, for finding out why a client does not connect
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -118,7 +120,7 @@ func (d *Daemon) status() map[string]any {
 	}
 	return map[string]any{
 		"ok": true, "app": "zod-daemon", "version": Version, "port": d.port, "paused": d.paused.Load(),
-		"uptimeSeconds": int(time.Since(d.started).Seconds()), "extension": ext, "tools": len(tools),
+		"uptimeSeconds": int(time.Since(d.started).Seconds()), "extension": ext, "tools": len(tools), "tasks": len(loadTasks()),
 	}
 }
 
@@ -384,4 +386,38 @@ func orStr(s, def string) string {
 		return def
 	}
 	return s
+}
+
+// tasksList: the routines, when each runs next, and whether the runtime is there.
+func (d *Daemon) tasksList(w http.ResponseWriter, r *http.Request) {
+	now := time.Now()
+	list := []map[string]any{}
+	for _, t := range loadTasks() {
+		n := ""
+		if nx := nextRun(t, now); !nx.IsZero() {
+			n = nx.Format(time.RFC3339)
+		}
+		list = append(list, map[string]any{"name": t.Name, "schedule": scheduleText(t), "enabled": t.Enabled, "lastRun": t.LastRun, "lastStatus": t.LastStatus, "lastMs": t.LastMs, "nextRun": n, "timeoutSec": t.TimeoutSec})
+	}
+	bun, ok := findBun()
+	writeJSON(w, 200, map[string]any{"ok": true, "tasks": list, "runtime": map[string]any{"installed": ok, "path": bun}})
+}
+
+// tasksRun runs one routine now and answers when it has finished.
+func (d *Daemon) tasksRun(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, 405, map[string]any{"ok": false, "error": "use POST"})
+		return
+	}
+	var body struct {
+		Name string `json:"name"`
+	}
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body)
+	t, ok := findTask(body.Name)
+	if !ok {
+		writeJSON(w, 404, map[string]any{"ok": false, "error": "no such task"})
+		return
+	}
+	run := d.runTask(r.Context(), t, "manual")
+	writeJSON(w, 200, map[string]any{"ok": run.Status == "ok", "status": run.Status, "ms": run.Ms, "exitCode": run.ExitCode, "output": run.Output, "note": run.Note})
 }

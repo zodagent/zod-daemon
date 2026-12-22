@@ -13,7 +13,8 @@ COPY *.go ./
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "-s -w -X main.Version=$VERSION" -o /out/zod-daemon .
 
 FROM alpine:3.20
-RUN adduser -D -u 10001 zod && mkdir /data && chown zod /data
+# libgcc and libstdc++ are what the musl build of Bun (the routines runtime) needs
+RUN apk add --no-cache libgcc libstdc++ && adduser -D -u 10001 zod && mkdir /data && chown zod /data
 COPY --from=build /out/zod-daemon /usr/local/bin/zod-daemon
 USER zod
 # inside a container it must listen on all addresses; publish the port on the host's loopback or behind a TLS proxy

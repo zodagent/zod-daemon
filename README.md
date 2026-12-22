@@ -33,6 +33,8 @@ zod-daemon autostart on|off|status    start at login
 zod-daemon pair                       one-time code to pair a web page (the Zod PWA)
 zod-daemon origin add|remove|list     which web pages may call the control API
 zod-daemon token                      the admin token, for scripts and MCP clients
+zod-daemon runtime install|use|status|remove   the JavaScript runtime (Bun) for routines
+zod-daemon task add|list|run|logs|enable|disable|remove   routines on a schedule
 zod-daemon tools                      the tools it offers
 zod-daemon status --check             exits 1 when it is not running (container health checks)
 zod-daemon mcp                        MCP over stdio (starts the daemon if needed)
@@ -48,6 +50,32 @@ claude mcp add --scope user zod-daemon -- zod-daemon mcp
 
 Over HTTP: `POST http://127.0.0.1:<port>/mcp` with `Authorization: Bearer <zod-daemon token>` and one JSON-RPC message per request. The port is in `zod-daemon status`.
 
+## Routines: JavaScript tasks on a schedule
+
+The daemon can run your own JavaScript on a schedule, even when no browser or app is open, with the daemon's tools at hand. It runs them with [Bun](https://bun.sh), which it downloads once (checked against the SHA-256 list Bun publishes with the release):
+
+```bash
+zod-daemon runtime install                                   # one time, about 30 MB
+zod-daemon task add tabs ./tabs.js --every 30m               # or: --daily 09:30   [--timeout 5m]
+zod-daemon task run tabs                                     # run it now and see the output
+zod-daemon task list | logs <name> | enable <name> | disable <name> | remove <name>
+```
+
+A routine is a `.js`, `.mjs` or `.ts` file. The helper `zod-daemon` is importable by name, and calls the same tools an MCP client has:
+
+```js
+import { tool, tools, log } from 'zod-daemon'
+const tabs = await tool('browser_tabs')
+log('open tabs:', tabs.length)
+```
+
+- Each routine runs in its own process, in its own folder (`tasks/<name>`), with `ZOD_DAEMON_URL`, `ZOD_DAEMON_TOKEN` and `ZOD_TASK` set. It is stopped at its timeout (default 5 minutes), with everything it started.
+- A task that is already running is not started twice, and at most 4 run at once.
+- While the daemon is **paused** no routine starts; due routines run when you resume. A routine missed because the daemon was off runs once when it is back.
+- Output is kept in `tasks/<name>/last.log` (up to 1 MB) and the history in `runs.jsonl`.
+- `zod-daemon runtime use /path/to/bun` uses a Bun you already have; `ZOD_DAEMON_BUN` does the same from the environment.
+- A routine can call every tool the daemon has, so only add routines you trust; they run as you.
+
 ## Run it in Docker (servers and deployments)
 
 ```bash
@@ -60,7 +88,7 @@ docker exec zod-daemon zod-daemon status            # the CLI works inside the c
 - On a network the daemon is stricter: the extension's pairing token is **not** handed out, and every request needs the admin token (`ZOD_DAEMON_TOKEN`, or `docker exec zod-daemon zod-daemon token`).
 - To connect your Chrome to a daemon in a container or on a server, open the Zod Browser extension's popup, **Advanced**, and set the address (for example `https://daemon.example.com`) and the admin token.
 - State (token file, config, log) is in the `/data` volume. Settings by environment: `ZOD_DAEMON_HOST`, `ZOD_DAEMON_PORT`, `ZOD_DAEMON_TOKEN`, `ZOD_DAEMON_DIR`.
-- A container has no Chrome, so today the browser tools only work through a remote extension connection like the one above. Routines, files and shell tools (not built yet) are what a server deployment is for.
+- A container has no Chrome, so today the browser tools only work through a remote extension connection like the one above. In the container run `docker exec zod-daemon zod-daemon runtime install` once to enable routines (the volume keeps it). Files and shell tools are not built yet.
 
 ## How it is safe
 
@@ -79,7 +107,7 @@ go test ./...
 
 ## Not done yet
 
-- **Routines and background tasks.** The plan is for the daemon to download a JavaScript runtime (Bun) once and run routines as child processes that use the daemon's tools. Not built.
+- **Managing routines from the Zod app.** The command line and the control API (`/api/daemon/tasks`) have them; the app's Settings do not show them yet.
 - **Files, shell and other tools** beyond the browser. Not built.
 - **macOS and Windows:** built, not run. Autostart uses a LaunchAgent (macOS) and the per-user Run key (Windows) in each system's documented format, untested. The binaries are unsigned: expect a Gatekeeper or SmartScreen warning.
 - **Signed releases.** Downloads are checked against `checksums.txt` from the same release, which guards against a bad download, not against a compromised release.

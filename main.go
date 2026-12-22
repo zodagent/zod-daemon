@@ -34,6 +34,8 @@ const help = `zod-daemon ` + "%s" + ` : tools, an MCP server and a control API f
   zod-daemon tools              list the browser tools it offers
   zod-daemon mcp                MCP over stdio for an MCP client (starts the daemon if needed)
   zod-daemon autostart on|off|status   start at login
+  zod-daemon runtime install|use|status|remove   the JavaScript runtime (Bun) that runs routines
+  zod-daemon task add|list|run|logs|enable|disable|remove   routines the daemon runs on a schedule
   zod-daemon serve              run in the foreground (what services use)
   zod-daemon version
 
@@ -80,6 +82,10 @@ func main() {
 		err = cliMCP()
 	case "autostart":
 		err = cliAutostart(args)
+	case "runtime":
+		err = cliRuntime(args)
+	case "task":
+		err = cliTask(args)
 	case "version", "--version", "-v":
 		fmt.Println(Version)
 	case "help", "--help", "-h":
@@ -142,6 +148,7 @@ func serve() error {
 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
+	go d.scheduler(d.quit)
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	select {
@@ -190,6 +197,11 @@ func running() (State, bool) {
 
 // api calls the running daemon's control API with the admin token.
 func api(method, p string, body []byte) (map[string]any, error) {
+	return apiWait(10*time.Second, method, p, body)
+}
+
+// apiWait is api with a longer wait, for a call that runs a routine.
+func apiWait(wait time.Duration, method, p string, body []byte) (map[string]any, error) {
 	st, ok := running()
 	if !ok {
 		return nil, fmt.Errorf("the daemon is not running (zod-daemon start)")
@@ -201,7 +213,7 @@ func api(method, p string, body []byte) (map[string]any, error) {
 	req, _ := http.NewRequest(method, fmt.Sprintf("http://127.0.0.1:%d%s", st.Port, p), bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+tok)
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	resp, err := (&http.Client{Timeout: wait}).Do(req)
 	if err != nil {
 		return nil, err
 	}
