@@ -148,3 +148,27 @@ func TestComputerBatchAndThen(t *testing.T) {
 		t.Fatal("a bad step is reported inside the batch, not as a failed call")
 	}
 }
+
+func TestBatchTabRefsAndShotIds(t *testing.T) {
+	results := []any{map[string]any{"step": 1, "tabId": 77.0, "result": map[string]any{"url": "u"}}}
+	a := map[string]any{"tabId": "$last", "other": "$1.tabId", "u": "$1.url", "plain": "text"}
+	substituteRefs(a, results, 55.0)
+	if a["tabId"] != 55.0 || a["other"] != 77.0 || a["u"] != "u" || a["plain"] != "text" {
+		t.Fatalf("%v", a)
+	}
+	if !takesTab("browser_click") || takesTab("browser_open") || takesTab("computer_click") || takesTab("browser_tabs") {
+		t.Fatal("only tab tools that work in a tab take the previous tab")
+	}
+	id := rememberShot(shotMap{true, 0.25, 0, 10})
+	g, err := fromShot(map[string]any{"space": "shot", "shotId": id, "x": 10.0, "y": 5.0})
+	if err != nil || g["x"] != 40.0 || g["y"] != 30.0 || g["shotId"] != nil {
+		t.Fatalf("a shotId picks its own screenshot: %v %v", g, err)
+	}
+	rememberShot(shotMap{true, 1, 0, 0}) // a newer screenshot does not change what the old id means
+	if g, _ := fromShot(map[string]any{"space": "shot", "shotId": id, "x": 10.0}); g["x"] != 40.0 {
+		t.Fatal("old ids keep their meaning")
+	}
+	if _, err := fromShot(map[string]any{"space": "shot", "shotId": "nope", "x": 1.0}); err == nil {
+		t.Fatal("unknown shotId")
+	}
+}

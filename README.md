@@ -202,6 +202,8 @@ zod-daemon access files on
 - **Small answers**: an action's `after` snapshot lists its elements only when the page is small or the address changed; `verbose: true` gives the lot.
 - **`then: "screenshot"`** on any browser or computer action shows the result in the same call.
 - **`space: "shot"`** on `computer_click`, `computer_move`, `computer_drag`, `computer_scroll`: coordinates read off the last (shrunken) screenshot, no arithmetic.
+- **Batches follow the tab**: a step runs in the tab the steps before it opened or went to (`tabId: "$last"`, or `"$2.tabId"` for step 2's), and `browser_close_tab` on a tab that is already gone answers `closed: false, reason: "gone"` instead of failing.
+- **`shotId`**: every screenshot says its `shotId`; pass it with `space: "shot"` to click in that picture's pixels even after newer screenshots. `computer_screenshot` also takes `region: [x, y, width, height]`.
 - **`browser_eval`** takes a single expression (`document.title`) without `return`.
 - Open MCP sessions learn about new or removed tools by themselves (`notifications/tools/list_changed`).
 

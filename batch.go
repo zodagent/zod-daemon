@@ -78,6 +78,9 @@ func (d *Daemon) callTool(ctx context.Context, name string, args map[string]any)
 		}
 	}
 	res := d.callToolCore(ctx, name, a)
+	if name == "browser_close_tab" && res["isError"] == true && strings.Contains(strings.ToLower(resultText(res)), "no tab with id") {
+		return textOut(map[string]any{"ok": true, "closed": false, "reason": "gone", "tabId": a["tabId"]}, false) // already closed: nothing to do
+	}
 	if res["isError"] == true {
 		if t.Group == "browser" && d.groupOn("computer") {
 			addFallbackHint(res)
@@ -91,6 +94,17 @@ func (d *Daemon) callTool(ctx context.Context, name string, args map[string]any)
 		res = d.appendShot(ctx, t.Group, a, res)
 	}
 	return res
+}
+
+// resultText is the first text of a tool answer.
+func resultText(res map[string]any) string {
+	c, _ := res["content"].([]any)
+	if len(c) == 0 {
+		return ""
+	}
+	first, _ := c[0].(map[string]any)
+	s, _ := first["text"].(string)
+	return s
 }
 
 // addFallbackHint makes a browser failure end with the way round it: the computer tools reach what the extension cannot.
@@ -108,6 +122,8 @@ func addFallbackHint(res map[string]any) {
 	e := strings.ToLower(fmt.Sprint(v["error"]))
 	var hint string
 	switch {
+	case strings.Contains(e, "no tab with id"):
+		hint = "That tab is gone: browser_tabs lists the open ones, or browser_open makes a new one."
 	case strings.Contains(e, "not connected"):
 		hint = "Chrome is not reachable through the extension, but the screen is: computer_screenshot, then drive Chrome (or open it with shell_run) with computer_click, computer_type and computer_key."
 	case strings.Contains(e, "could not be reached") || strings.Contains(e, "cannot be controlled") || strings.Contains(e, "chrome://"):
@@ -414,6 +430,7 @@ func runBatch(d *Daemon, ctx context.Context, a map[string]any, group string) (a
 	stop := argBool(a, "stopOnError", true)
 	var results []any
 	var images []any
+	var lastTab any
 	for i, s := range steps {
 		sm, _ := s.(map[string]any)
 		op := strings.TrimSpace(fmt.Sprint(firstNonNil(sm["op"], sm["tool"], "")))
@@ -442,6 +459,10 @@ func runBatch(d *Daemon, ctx context.Context, a map[string]any, group string) (a
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		substituteRefs(args, results, lastTab)
+		if _, has := args["tabId"]; !has && lastTab != nil && takesTab(name) {
+			args["tabId"] = lastTab // a step works in the tab the steps before it opened or went to
+		}
 		res := d.callTool(ctx, name, args)
 		entry := map[string]any{"step": i + 1, "op": name, "ok": res["isError"] != true}
 		content, _ := res["content"].([]any)
@@ -462,6 +483,12 @@ func runBatch(d *Daemon, ctx context.Context, a map[string]any, group string) (a
 				}
 				if vm, ok := v.(map[string]any); ok && i < len(steps)-1 {
 					trimAfter(vm) // the steps before the last only need to say what happened; the last one shows the page
+				}
+				if vm, ok := v.(map[string]any); ok {
+					if id, ok := vm["tabId"]; ok && id != nil {
+						lastTab = id
+						entry["tabId"] = id
+					}
 				}
 				if entry["result"] == nil { // the first text is the answer; a picture's caption after it is not
 					entry["result"] = v
@@ -527,4 +554,37 @@ func batchTool(op, group string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("no tool %q (an op is a tool's name, like click or computer_key)", op)
+}
+
+// takesTab says whether a tool works in a tab it can be told (not opening one, and not the computer's).
+func takesTab(name string) bool {
+	t, ok := toolByName(name)
+	return ok && t.Group == "browser" && name != "browser_open" && name != "browser_windows" && name != "browser_tabs" && strings.Contains(" "+withExtras(name, t.Spec)+" ", " tabId:")
+}
+
+// substituteRefs replaces "$last" with the tab the previous steps used and "$N.tabId" with the tab step N reported.
+var reStepRef = regexp.MustCompile(`^\$(\d+)\.(\w+)$`)
+
+func substituteRefs(args map[string]any, results []any, lastTab any) {
+	for k, v := range args {
+		s, ok := v.(string)
+		if !ok {
+			continue
+		}
+		if s == "$last" && lastTab != nil {
+			args[k] = lastTab
+		} else if m := reStepRef.FindStringSubmatch(s); m != nil {
+			n := 0
+			fmt.Sscan(m[1], &n)
+			if n >= 1 && n <= len(results) {
+				if e, ok := results[n-1].(map[string]any); ok {
+					if m[2] == "tabId" && e["tabId"] != nil {
+						args[k] = e["tabId"]
+					} else if r, ok := e["result"].(map[string]any); ok && r[m[2]] != nil {
+						args[k] = r[m[2]]
+					}
+				}
+			}
+		}
+	}
 }
