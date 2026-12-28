@@ -685,6 +685,7 @@ func (l *linuxDesk) typeText(ctx context.Context, text string) (string, error) {
 		if err := tap("space", false); err != nil {
 			return "", err
 		}
+		sleep(ctx, 150*time.Millisecond) // the input method commits the character; keys that come at once can be lost
 	}
 	if unicode > 0 {
 		return fmt.Sprintf("%d character(s) are not on a US keyboard and were entered with Ctrl+Shift+U and their code, which GTK apps (and IBus) understand; other apps may show something else. Check the result with computer_screenshot.", unicode), nil
