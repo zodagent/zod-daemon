@@ -358,36 +358,25 @@ func dmRecipe(site string) func(*Daemon, context.Context, map[string]any) (any, 
 
 func init() {
 	localTools = append(localTools,
-		tool{Name: "browser_settle", Group: "browser", Spec: "quietMs:n? timeoutSec:n? tabId:n?", Desc: "Wait until the page stops changing (its text and elements the same for quietMs, default 700) instead of a fixed number of seconds, up to timeoutSec (default 10, at most 30). It watches the page, not the network. Use it after a click that loads something.", Local: browserSettle},
+		tool{Name: "browser_settle", Group: "browser", Spec: "quietMs:n? timeoutSec:n? tabId:n?", Desc: "Wait until the page is quiet instead of for a fixed number of seconds: loaded, its text unchanged for quietMs (default 700), no request in flight and no timer of up to 5 s waiting to fire (it counts those in the tabs you work in, from the moment you first act in or open the tab; a timer set before that is not seen). Up to timeoutSec (default 10, at most 20). Use it after a click that loads something.", Local: browserSettle},
 	)
 }
 
 func browserSettle(d *Daemon, ctx context.Context, a map[string]any) (any, error) {
-	quiet := time.Duration(min(max(argNum(a, "quietMs", 700), 100), 5000)) * time.Millisecond
-	limit := time.Duration(min(max(argNum(a, "timeoutSec", 10), 1), 30)) * time.Second
-	start := time.Now()
-	last, since := "", time.Now()
-	for {
-		args := map[string]any{"maxText": 4000.0, "maxElements": 60.0}
-		if a["tabId"] != nil {
-			args["tabId"] = a["tabId"]
-		}
-		raw, err := d.relay(ctx, "snapshot", args, 30*time.Second)
-		if err != nil {
-			return nil, err
-		}
-		var v map[string]any
-		_ = json.Unmarshal(raw, &v)
-		delete(v, "scroll")
-		b, _ := json.Marshal(v)
-		if cur := string(b); cur != last {
-			last, since = cur, time.Now()
-		} else if time.Since(since) >= quiet {
-			return map[string]any{"settled": true, "waitedMs": time.Since(start).Milliseconds()}, nil
-		}
-		if time.Since(start) > limit {
-			return map[string]any{"settled": false, "waitedMs": time.Since(start).Milliseconds(), "note": "the page was still changing"}, nil
-		}
-		sleep(ctx, 150*time.Millisecond)
+	limit := min(max(argNum(a, "timeoutSec", 10), 1), 20)
+	args := map[string]any{"settle": true, "quietMs": min(max(argNum(a, "quietMs", 700), 200), 5000), "seconds": limit}
+	if a["tabId"] != nil {
+		args["tabId"] = a["tabId"]
 	}
+	start := time.Now()
+	raw, err := d.relay(ctx, "waitfor", args, time.Duration(limit+15)*time.Second)
+	if err != nil {
+		if strings.Contains(err.Error(), "still not there") {
+			return map[string]any{"settled": false, "waitedMs": time.Since(start).Milliseconds(), "note": "the page was still changing or still had timers or requests pending"}, nil
+		}
+		return nil, err
+	}
+	var v map[string]any
+	_ = json.Unmarshal(raw, &v)
+	return map[string]any{"settled": true, "waitedMs": time.Since(start).Milliseconds()}, nil
 }

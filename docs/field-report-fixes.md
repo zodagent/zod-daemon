@@ -1,6 +1,6 @@
 # Field report: what agents hit in real use, and where each item stands
 
-From a real session on Ubuntu GNOME (Wayland) with Claude Code over MCP: attach a file to an email and send it, then send a direct message. The first run took about 40 tool calls; the goal is one call, or one batch, per intent. This is the checklist that came out of it, with its status in daemon 0.9.9 and extension 1.19.4. (The original report named real people and chats; it is not published.)
+From a real session on Ubuntu GNOME (Wayland) with Claude Code over MCP: attach a file to an email and send it, then send a direct message. The first run took about 40 tool calls; the goal is one call, or one batch, per intent. This is the checklist that came out of it, with its status in daemon 0.9.10 and extension 1.19.5. (The original report named real people and chats; it is not published.)
 
 | # | Problem | Status |
 |---|---|---|
@@ -18,7 +18,7 @@ From a real session on Ubuntu GNOME (Wayland) with Claude Code over MCP: attach 
 | 13 | `browser_eval` returned null without `return` | Fixed: a single expression returns its value. |
 | 14 | `browser_eval` fails on Trusted Types pages | Fixed in the extension (falls back to the debugger); checked on a page that requires Trusted Types. |
 | 15 | `browser_wait_for` only saw visible text | Fixed: also `aria-label`, `title`, `placeholder`, `alt`; plus `urlContains`, `titleContains`, `networkIdle`. |
-| 16 | Fixed-length waits | `browser_settle` (page quiet for N ms) and `networkIdle`. Neither knows about a timer that has not fired yet. |
+| 16 | Fixed-length waits | `browser_settle` and `networkIdle`: loaded, text quiet, no request in flight, no pending timer of up to 5 s (counted by a script the extension puts into the tabs the agent works in; timers set before it, or longer than 5 s, are not seen). Checked live. |
 | 17 | Which tab a batch step runs on | Fixed: steps follow the tab opened before them, `$last`, `$N.tabId`. |
 | 18 | `browser_close_tab` on a closed tab failed | Fixed: `closed:false, reason:"gone"`. |
 | 19 | Smart submit | Fixed: `browser_type {send:true}` (Send button if there is one, otherwise Enter). |
