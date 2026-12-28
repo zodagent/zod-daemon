@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestParseKeyCombo(t *testing.T) {
@@ -246,9 +247,10 @@ func TestEncodeImage(t *testing.T) {
 // ── tools through a fake desktop ─────────────────────────────────────────────
 
 type fakeDesk struct {
-	mu   sync.Mutex
-	ops  []string
-	fail string
+	mu     sync.Mutex
+	closed int
+	ops    []string
+	fail   string
 }
 
 func (f *fakeDesk) log(s string, a ...any) error {
@@ -282,7 +284,7 @@ func (f *fakeDesk) wheel(_ context.Context, dx, dy int) error { return f.log("wh
 func (f *fakeDesk) typeText(_ context.Context, s string) (string, error) {
 	return "", f.log("type %s", s)
 }
-func (f *fakeDesk) close() {}
+func (f *fakeDesk) close() { f.mu.Lock(); f.closed++; f.mu.Unlock() }
 
 func withFake(t *testing.T) (*Daemon, *fakeDesk) {
 	t.Helper()
@@ -556,5 +558,25 @@ func TestPickFileAndHints(t *testing.T) {
 	}
 	if !strings.Contains(d.instructions(), "NEVER tell the person") {
 		t.Fatal("the instructions say not to give up")
+	}
+}
+
+func TestDeskClosesWhenIdle(t *testing.T) {
+	d, f := withFake(t)
+	old := deskIdle
+	deskIdle = 80 * time.Millisecond
+	t.Cleanup(func() { deskIdle = old; closeDesk() })
+	if _, e := call(t, d, "computer_screen_size", nil); e != "" {
+		t.Fatal(e)
+	}
+	time.Sleep(400 * time.Millisecond)
+	f.mu.Lock()
+	n := f.closed
+	f.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("the platform's devices are let go after the idle time: closed %d times", n)
+	}
+	if _, e := call(t, d, "computer_move", map[string]any{"x": 1.0, "y": 1.0}); e != "" {
+		t.Fatalf("and it works again afterwards: %s", e)
 	}
 }

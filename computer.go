@@ -130,6 +130,26 @@ type imageResult struct {
 	Mime string
 }
 
+// deskIdle is how long the platform's input devices are kept after the last use. Then they are let go (on Linux the virtual keyboard and pointer
+// disappear from the system) and made again, in under a second, when the next call needs them.
+var (
+	deskIdle  = 60 * time.Second
+	deskTimer *time.Timer
+)
+
+// closeDesk lets go of whatever the platform holds.
+func closeDesk() {
+	deskMu.Lock()
+	defer deskMu.Unlock()
+	if deskTimer != nil {
+		deskTimer.Stop()
+		deskTimer = nil
+	}
+	if desk != nil {
+		desk.close()
+	}
+}
+
 func withDesk(ctx context.Context, f func(d desktop) (any, error)) (any, error) {
 	d, err := theDesktop()
 	if err != nil {
@@ -137,6 +157,10 @@ func withDesk(ctx context.Context, f func(d desktop) (any, error)) (any, error) 
 	}
 	deskMu.Lock()
 	defer deskMu.Unlock()
+	if deskTimer != nil {
+		deskTimer.Stop()
+	}
+	deskTimer = time.AfterFunc(deskIdle, closeDesk)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

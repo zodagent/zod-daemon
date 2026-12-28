@@ -196,6 +196,7 @@ func serve() error {
 	defer cancel()
 	_ = srv.Shutdown(ctx)
 	stopAllProcs()
+	closeDesk() // the virtual keyboard and pointer go away with the daemon
 	d.stopConnectors()
 	_ = os.Remove(path("state.json"))
 	if d.restart.Load() {
