@@ -79,6 +79,8 @@ func init() {
 		tool{Name: "computer_drag", Group: "computer", Spec: "fromX:n fromY:n toX:n toY:n button:s? modifiers:s?", Desc: "Press the mouse at one point, move to another and let go: drag and drop, selecting text, moving a window or a slider.", Local: computerDrag},
 		tool{Name: "computer_type", Group: "computer", Spec: "text:s delayMs:n?", Desc: "Type text with the keyboard into whatever has the focus (a new line is Enter). Click the field first. delayMs is the pause between keys (default 8). For a key combination or a special key use computer_key.", Local: computerType},
 		tool{Name: "computer_key", Group: "computer", Spec: "key:s repeat:n?", Desc: "Press a key or a combination: \"Return\", \"Escape\", \"ctrl+l\", \"alt+Tab\", \"ctrl+shift+t\", \"super\", \"F5\", \"Page_Down\", \"ctrl+a\". Several presses in a row can be separated by spaces (\"Tab Tab Return\"). repeat presses it that many times.", Local: computerKey},
+		tool{Name: "computer_mouse", Group: "computer", Spec: "action:s button:s? x:n? y:n?", Desc: "Press or release a mouse button on its own (action down or up; button left, right or middle; x, y first moves the pointer there). For gestures computer_drag cannot do: hold, move with computer_move, look with computer_screenshot, then release. Always release what you pressed.", Local: computerMouse},
+		tool{Name: "computer_wait", Group: "computer", Spec: "seconds:n", Desc: "Wait up to 10 seconds (a dialog opening, a page loading), then look with computer_screenshot.", Local: computerWait},
 		tool{Name: "computer_scroll", Group: "computer", Spec: "x:n? y:n? direction:s amount:n?", Desc: "Turn the mouse wheel at x, y (or where the pointer is): direction up, down, left or right; amount in wheel steps (default 3).", Local: computerScroll},
 	)
 }
@@ -252,6 +254,47 @@ func computerClick(_ *Daemon, ctx context.Context, a map[string]any) (any, error
 		}
 		return map[string]any{"clicked": true, "x": x, "y": y, "button": buttonName(b), "count": n}, nil
 	})
+}
+
+func computerMouse(_ *Daemon, ctx context.Context, a map[string]any) (any, error) {
+	action := strings.ToLower(argStr(a, "action"))
+	if action != "down" && action != "up" {
+		return nil, errors.New("action is down or up")
+	}
+	b, err := buttonNumber(argStr(a, "button"))
+	if err != nil {
+		return nil, err
+	}
+	return withDesk(ctx, func(d desktop) (any, error) {
+		in, err := d.info(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if a["x"] != nil || a["y"] != nil {
+			x, y, err := point(a, "x", "y", in)
+			if err != nil {
+				return nil, err
+			}
+			if err := d.movePointer(ctx, x, y); err != nil {
+				return nil, err
+			}
+			pointerX, pointerY = x, y
+			sleep(ctx, 40*time.Millisecond)
+		}
+		if err := d.button(ctx, b, action == "down"); err != nil {
+			return nil, err
+		}
+		return map[string]any{"button": buttonName(b), "action": action, "x": pointerX, "y": pointerY}, nil
+	})
+}
+
+func computerWait(_ *Daemon, ctx context.Context, a map[string]any) (any, error) {
+	s := argNum(a, "seconds", 1)
+	if s < 0 || s > 10 {
+		return nil, errors.New("seconds is from 0 to 10")
+	}
+	sleep(ctx, time.Duration(s*float64(time.Second)))
+	return map[string]any{"waited": s}, nil
 }
 
 func computerDrag(_ *Daemon, ctx context.Context, a map[string]any) (any, error) {

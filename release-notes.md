@@ -1,6 +1,6 @@
 Adds desktop computer use.
 
-- New tool group `computer` (8 tools: `computer_screenshot`, `computer_screen_size`, `computer_move`, `computer_click`, `computer_drag`, `computer_type`, `computer_key`, `computer_scroll`): the whole screen, mouse and keyboard, not just Chrome. Switch: `zod-daemon access computer on|off` or `ZOD_DAEMON_COMPUTER`; on by default on this computer only, off when the daemon is exposed.
+- New tool group `computer` (10 tools: `computer_screenshot`, `computer_screen_size`, `computer_move`, `computer_click`, `computer_drag`, `computer_mouse`, `computer_wait`, `computer_type`, `computer_key`, `computer_scroll`): the whole screen, mouse and keyboard, not just Chrome. Switch: `zod-daemon access computer on|off` or `ZOD_DAEMON_COMPUTER`; on by default on this computer only, off when the daemon is exposed.
 - Linux: native `/dev/uinput` input and portal screenshots (checked on GNOME Wayland); X11 tools used when present. macOS is written but untested; Windows says it is not supported yet.
 
 Fixes the daemon disappearing after an update or restart on Linux.

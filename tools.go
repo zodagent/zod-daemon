@@ -30,7 +30,7 @@ var tools = []tool{
 	{"browser_eval", "eval", "code:s " + tab, "Run JavaScript inside the page (the body of an async function; `return` the result). It runs as the person, in their logged-in page.", 0, "browser", nil},
 	{"browser_activate", "activate", "tabId:n", "Bring a tab to the front and work in it.", 0, "browser", nil},
 	{"browser_screenshot", "screenshot", tab, "A picture of the tab as it looks now (the browser window). Takes no focus.", 0, "browser", nil},
-	{"browser_click", "click", "ref:n? x:n? y:n? picture:b? button:s? double:b? force:b? label:s? " + tab, "Click an element by its ref (from browser_snapshot or browser_find), or at a point x, y. Returns the page after.", 0, "browser", nil},
+	{"browser_click", "click", "ref:n? x:n? y:n? picture:b? button:s? double:b? force:b? label:s? " + tab, "Click an element by its ref (from browser_snapshot or browser_find), or at a point x, y. Returns the page after. A native file picker or any dialog outside the page cannot be clicked here: use computer_screenshot and computer_click.", 0, "browser", nil},
 	{"browser_type", "type", "ref:n text:s clear:b? submit:b? label:s? " + tab, "Type into a field by its ref the way a keyboard does. clear (default) replaces; submit presses Enter afterwards.", 0, "browser", nil},
 	{"browser_select", "select", "ref:n value:s " + tab, "Choose an option in a dropdown by its ref, by value or visible text.", 0, "browser", nil},
 	{"browser_press", "press", "key:s " + tab, "Press a key or combination (Enter, Escape, Tab, ArrowDown, Control+a, ...) where the focus is.", 0, "browser", nil},

@@ -47,7 +47,7 @@ func (d *Daemon) handleRPC(ctx context.Context, m rpcRequest) map[string]any {
 			"protocolVersion": orStr(p.ProtocolVersion, "2025-03-26"),
 			"capabilities":    map[string]any{"tools": map[string]any{}},
 			"serverInfo":      map[string]any{"name": "zod-daemon", "version": Version},
-			"instructions":    "Controls the Chrome you are logged in to, through the Zod Browser extension. Call browser_snapshot before acting.",
+			"instructions":    d.instructions(),
 		})
 	case m.Method == "ping":
 		return rpcResult(m.ID, map[string]any{})
@@ -78,6 +78,18 @@ func (d *Daemon) handleRPC(ctx context.Context, m rpcRequest) map[string]any {
 		return nil
 	}
 	return rpcError(m.ID, -32601, "unknown method "+m.Method)
+}
+
+// instructions is what a client tells its model about this server: the browser first, and the computer tools as the way out of its limits.
+func (d *Daemon) instructions() string {
+	s := "Controls the Chrome you are logged in to, through the Zod Browser extension. Call browser_snapshot before acting."
+	if d.groupOn("computer") {
+		s += " When the browser tools cannot do something (a native file picker or other operating-system dialog, a drag, a right-click menu, another app, anything outside the page), use the computer_* tools: computer_screenshot shows the whole screen, then computer_move, computer_click, computer_drag, computer_mouse, computer_scroll, computer_type and computer_key work the real mouse and keyboard in the screen's own pixels. Look again with computer_screenshot after each step. Never approve an operating-system permission prompt on the person's behalf."
+	}
+	if d.groupOn("shell") {
+		s += " shell_* runs commands and fs_* reads and writes files on this computer."
+	}
+	return s
 }
 
 func (d *Daemon) callTool(ctx context.Context, name string, args map[string]any) map[string]any {

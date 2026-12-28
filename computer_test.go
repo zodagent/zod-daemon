@@ -388,6 +388,17 @@ func TestComputerTools(t *testing.T) {
 		t.Fatal("a key is needed")
 	}
 
+	call(t, d, "computer_mouse", map[string]any{"action": "down", "button": "left", "x": 7.0, "y": 8.0})
+	call(t, d, "computer_mouse", map[string]any{"action": "up"})
+	if got := f.take(); !reflect.DeepEqual(got, []string{"move 7 8", "button 1 true", "button 1 false"}) {
+		t.Fatalf("%v", got)
+	}
+	if _, e := call(t, d, "computer_mouse", map[string]any{"action": "hold"}); e == "" {
+		t.Fatal("bad action")
+	}
+	if _, e := call(t, d, "computer_wait", map[string]any{"seconds": 30.0}); e == "" {
+		t.Fatal("wait is at most 10 seconds")
+	}
 	// type and scroll
 	if r, e := call(t, d, "computer_type", map[string]any{"text": "héllo"}); e != "" || r["characters"] != 5.0 {
 		t.Fatalf("%v %s", r, e)
@@ -482,7 +493,7 @@ func TestComputerGroupSwitchesTools(t *testing.T) {
 		}
 		return out
 	}
-	names := []string{"computer_screenshot", "computer_screen_size", "computer_move", "computer_click", "computer_drag", "computer_type", "computer_key", "computer_scroll"}
+	names := []string{"computer_screenshot", "computer_screen_size", "computer_move", "computer_click", "computer_drag", "computer_mouse", "computer_wait", "computer_type", "computer_key", "computer_scroll"}
 	l := listed()
 	for _, n := range names {
 		if !l[n] {
