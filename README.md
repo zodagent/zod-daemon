@@ -19,7 +19,7 @@ An open source MCP server in a single Go binary. No runtime to install, no cloud
 
 The Zod daemon is a background program (one binary of about 8 MB, written in Go, nothing else to install) that gives Zod, and any [MCP](https://modelcontextprotocol.io) client such as **Claude Code, Cursor or Claude Desktop**, **64 tools** on your computer. It serves the **browser tools** through the [Zod Browser extension](https://github.com/zodagent/zod-browser-extension) (tabs, pages, forms, bookmarks, history, downloads, logged in as you), **file and shell tools** for the whole computer, **web search and page reading**, **other MCP servers as connectors**, and **scheduled JavaScript routines**. It has a command line, a local control API and an MCP endpoint, and it can start at login.
 
-**Status: early (0.9.11).** Tested on Linux, including against the real Chrome extension. The macOS and Windows builds compile and are published, but nobody has run them yet; see [Not done yet](#not-done-yet).
+**Status: early (0.9.12).** Tested on Linux, including against the real Chrome extension. The macOS and Windows builds compile and are published, but nobody has run them yet; see [Not done yet](#not-done-yet).
 
 ## Why it is different
 
@@ -194,6 +194,7 @@ zod-daemon access files on
 
 ## Fast to use
 
+- **MCP instructions and prompts**: on connect the daemon tells an agent how to work (scripts instead of single steps, the cheapest tool that works, desktop as the way out when the browser cannot, focus guards, native-dialog events, safety) and how to mix browser, desktop, files and shell in one script. It also offers MCP prompts (`prompts/list`, `prompts/get`): `zod-playbook`, `send-email-with-attachment`, `fill-form-and-upload`, `handle-native-dialog`, `desktop-task`.
 - **Scripts: `run_script`, `browser_batch`, `computer_batch`** run a whole task in one call, browser and desktop steps together, with the decisions and waits in the script itself: `{if: COND, do: [...], else: [...]}`, `{repeat: N, do}`, `{while: COND, do, max}`, `{wait: COND, timeoutSec, onTimeout}`, `{set, value}`, `{inc}`, `{try, catch}` (catch gets `$error`), `{return}`, `{fail}`, `$name` / `${name}` in arguments, a step's own `set`, `retry`, `onError`, `ifVisible`. A condition is a text (is it on the page) or `{visible | gone | selector | url | title | eval | window | focused | var | lastOk | not | all | any}`. At most 400 steps and `timeoutSec` (default 120). Example, checked live in Chrome in one 4.5 s call: open a page, wait for its title, `if` a button is visible click it else fail, wait for a JavaScript condition, `while` a counter, `try` a click that fails and `catch` it, read a value, close the tab, return values.
 - **`browser_batch` / `computer_batch`**: many steps, one call, one answer (stops at the first failure; screenshots come back as images). A step is `{"op":"click","target":"Send"}`; `op` is a tool name without its prefix.
 - **`browser_upload`**: put a file into a page with no operating-system file picker: `{ "path": "/tmp/a.pdf", "target": "Attach files" }` (or a `ref`, or nothing for the page's own, even hidden, file input). Checked live in Chrome against a button, a file input by ref, and a hidden input.

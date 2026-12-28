@@ -127,3 +127,43 @@ func TestScriptWindowConditions(t *testing.T) {
 		t.Error("run_script describes the script language")
 	}
 }
+
+func TestMCPPromptsAndInstructions(t *testing.T) {
+	d, _ := withFake(t)
+	ins := d.instructions()
+	for _, want := range []string{"run_script", "SCRIPTS", "if: COND", "computer_pick_file", "window:\"Chrome\"", "MIXING", "SAFETY", "gmail_send", "browser_upload"} {
+		if !strings.Contains(ins, want) {
+			t.Errorf("the instructions do not mention %q", want)
+		}
+	}
+	init := d.handleRPC(context.Background(), rpcRequest{ID: json.RawMessage("1"), Method: "initialize"})
+	caps := init["result"].(map[string]any)["capabilities"].(map[string]any)
+	if caps["prompts"] == nil || caps["tools"] == nil {
+		t.Fatalf("%v", caps)
+	}
+	l := d.handleRPC(context.Background(), rpcRequest{ID: json.RawMessage("2"), Method: "prompts/list"})
+	ps := l["result"].(map[string]any)["prompts"].([]any)
+	names := map[string]bool{}
+	for _, p := range ps {
+		names[p.(map[string]any)["name"].(string)] = true
+	}
+	for _, n := range []string{"zod-playbook", "send-email-with-attachment", "fill-form-and-upload", "handle-native-dialog", "desktop-task"} {
+		if !names[n] {
+			t.Errorf("no prompt %s", n)
+		}
+	}
+	g := d.handleRPC(context.Background(), rpcRequest{ID: json.RawMessage("3"), Method: "prompts/get", Params: json.RawMessage(`{"name":"handle-native-dialog","arguments":{"path":"/tmp/a.pdf","title":"Open Files"}}`)})
+	txt := g["result"].(map[string]any)["messages"].([]any)[0].(map[string]any)["content"].(map[string]any)["text"].(string)
+	if !strings.Contains(txt, "/tmp/a.pdf") || !strings.Contains(txt, "Open Files") {
+		t.Fatalf("%s", txt)
+	}
+	if bad := d.handleRPC(context.Background(), rpcRequest{ID: json.RawMessage("4"), Method: "prompts/get", Params: json.RawMessage(`{"name":"nope"}`)}); bad["error"] == nil {
+		t.Fatal("an unknown prompt is an error")
+	}
+	// every tool the prompts and instructions name exists
+	for _, n := range []string{"run_script", "browser_batch", "computer_batch", "gmail_send", "browser_upload", "computer_pick_file", "computer_focus", "computer_windows", "browser_settle", "browser_act"} {
+		if _, ok := toolByName(n); !ok {
+			t.Errorf("%s is named in the instructions but is not a tool", n)
+		}
+	}
+}
