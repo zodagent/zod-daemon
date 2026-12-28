@@ -358,6 +358,7 @@ func dmRecipe(site string) func(*Daemon, context.Context, map[string]any) (any, 
 
 func init() {
 	localTools = append(localTools,
+		tool{Name: "run_script", Group: "browser", Spec: "steps:o stopOnError:b? screenshots:s? timeoutSec:n?", Desc: "Run a script of browser AND desktop steps in one call, with if / else, repeat, while, wait-until, variables and try / catch, so a whole task (open, check, fill, upload, wait, confirm, handle a dialog) is one round trip. Steps are tools (op: click, computer_key, ...) or control steps. " + scriptHelp, Local: batchFor("browser")},
 		tool{Name: "browser_settle", Group: "browser", Spec: "quietMs:n? timeoutSec:n? tabId:n?", Desc: "Wait until the page is quiet instead of for a fixed number of seconds: loaded, its text unchanged for quietMs (default 700), no request in flight and no timer of up to 5 s waiting to fire (it counts those in the tabs you work in, from the moment you first act in or open the tab; a timer set before that is not seen). Up to timeoutSec (default 10, at most 20). Use it after a click that loads something.", Local: browserSettle},
 	)
 }

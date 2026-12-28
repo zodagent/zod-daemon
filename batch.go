@@ -364,19 +364,20 @@ func (d *Daemon) findTarget(ctx context.Context, text string, tabID any) (match,
 func init() {
 	localTools = append(localTools,
 		tool{Name: "browser_upload", Group: "browser", Spec: "path:s ref:n? target:s? tabId:n? then:s?", Desc: "Put a file (an absolute path on this computer; several separated by a new line or |) into a web page WITHOUT the operating system's file picker: give the file input's ref, or target (the text of the button or label that opens the picker, for example \"Attach files\"); with neither, the page's file input is used, even a hidden one. Use this instead of clicking the paperclip.", Local: browserUpload},
-		tool{Name: "browser_batch", Group: "browser", Spec: "steps:o stopOnError:b? screenshots:s?", Desc: batchDesc("browser"), Local: batchFor("browser")},
-		tool{Name: "computer_batch", Group: "computer", Spec: "steps:o stopOnError:b? screenshots:s?", Desc: batchDesc("computer"), Local: batchFor("computer")},
+		tool{Name: "browser_batch", Group: "browser", Spec: "steps:o stopOnError:b? screenshots:s? timeoutSec:n?", Desc: batchDesc("browser"), Local: batchFor("browser")},
+		tool{Name: "computer_batch", Group: "computer", Spec: "steps:o stopOnError:b? screenshots:s? timeoutSec:n?", Desc: batchDesc("computer"), Local: batchFor("computer")},
 	)
 }
 
 func batchDesc(group string) string {
-	extra := " A step may also have: set (a name to keep its result under, used later as $name or $name.field), ifVisible (run only when this text is on the page), retry ({times, delayMs}), onError: \"continue\". Only the last screenshot comes back unless screenshots: \"all\"."
-	ex := `[{"op":"open","url":"https://example.com/form"},{"op":"fill","fields":[{"target":"Subject","value":"Hello"}]},{"op":"upload","path":"/tmp/a.pdf","target":"Attach files"},{"op":"click","target":"Send"},{"op":"screenshot"}]`
+	ex := `[{"op":"open","url":"https://example.com/form"},{"op":"fill","fields":[{"target":"Subject","value":"Hello"}]},{"if":{"visible":"Attach files"},"do":[{"op":"upload","path":"/tmp/a.pdf","target":"Attach files"}]},{"wait":{"visible":"a.pdf"},"timeoutSec":15},{"op":"click","target":"Send"},{"op":"screenshot"}]`
 	if group == "computer" {
-		ex = `[{"op":"click","x":100,"y":200},{"op":"key","key":"ctrl+l"},{"op":"type","text":"/tmp/a.pdf"},{"op":"key","key":"Return"},{"op":"wait","seconds":1},{"op":"screenshot","maxWidth":1000}]`
+		ex = `[{"op":"click","x":100,"y":200},{"op":"key","key":"ctrl+l"},{"op":"type","text":"/tmp/a.pdf"},{"op":"key","key":"Return"},{"wait":{"window":"Open File"},"onTimeout":"continue","timeoutSec":3},{"op":"screenshot","maxWidth":1000}]`
 	}
-	return "Run several steps in one call, in order, and get one answer." + extra + " steps is a list of objects: op is a tool's name without its " + group + "_ prefix (or a full tool name), the other keys are that tool's arguments. It stops at the first step that fails (stopOnError: false carries on). Screenshots in the steps come back as images. Example: " + ex
+	return "Run a script in one call: steps in order, with decisions and waits, and one answer. " + scriptHelp + " Example: " + ex
 }
+
+const scriptHelp = `A step is {op: a tool's name without its prefix, ...its arguments}, or a control step: {if: COND, do: [...], else: [...]}, {repeat: N, as: "i", do: [...]}, {while: COND, do: [...], max: 20}, {wait: COND, timeoutSec: 10, onTimeout: "continue"}, {set: "name", value: ANY} (or a step's own set: "name" keeps its result), {inc: "name"}, {try: [...], catch: [...]} (catch gets $error), {sleep: seconds}, {return: ANY}, {fail: "message"}. COND is a text (is it on the page), or {visible}, {gone}, {selector}, {url}, {title}, {eval: a JavaScript expression in the page}, {window: title part}, {focused: title or app part}, {var: "name", equals | contains | exists | gt | lt}, {lastOk: true}, {not}, {all: [...]}, {any: [...]}. Use $name, $name.field or ${name} in arguments. Steps follow the tab opened before them; a step may have retry {times, delayMs} and onError: "continue". It stops at the first failed step (stopOnError: false carries on), at most 400 steps and timeoutSec (default 120). Only the last screenshot comes back unless screenshots: "all".`
 
 func browserUpload(d *Daemon, ctx context.Context, a map[string]any) (any, error) {
 	var files []string
@@ -484,123 +485,7 @@ func batchFor(group string) func(*Daemon, context.Context, map[string]any) (any,
 }
 
 func runBatch(d *Daemon, ctx context.Context, a map[string]any, group string) (any, error) {
-	steps, _ := a["steps"].([]any)
-	if len(steps) == 0 {
-		return nil, errors.New("steps is needed: a list of {op, ...arguments}")
-	}
-	if len(steps) > 40 {
-		return nil, errors.New("at most 40 steps in one batch")
-	}
-	stop := argBool(a, "stopOnError", true)
-	keepAll := strings.EqualFold(argStr(a, "screenshots"), "all") // by default only the last picture comes back
-	vars := map[string]any{}
-	var results []any
-	var images []any
-	var lastTab any
-	for i, s := range steps {
-		sm, _ := s.(map[string]any)
-		op := strings.TrimSpace(fmt.Sprint(firstNonNil(sm["op"], sm["tool"], "")))
-		name, err := batchTool(op, group)
-		if sm == nil || err != nil {
-			if err == nil {
-				err = errors.New("a step is an object with an op")
-			}
-			results = append(results, map[string]any{"step": i + 1, "op": op, "ok": false, "error": err.Error()})
-			if stop {
-				break
-			}
-			continue
-		}
-		args := map[string]any{}
-		if inner, ok := sm["args"].(map[string]any); ok {
-			for k, v := range inner {
-				args[k] = v
-			}
-		}
-		for k, v := range sm {
-			if k != "op" && k != "tool" && k != "args" && k != "set" && k != "ifVisible" && k != "retry" && k != "onError" {
-				args[k] = v
-			}
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		substituteRefs(args, results, lastTab)
-		substituteVars(args, vars)
-		if iv, _ := sm["ifVisible"].(string); iv != "" && group == "browser" { // a step that only runs when this text is on the page
-			var tabID any = args["tabId"]
-			if tabID == nil {
-				tabID = lastTab
-			}
-			if _, err := d.findTarget(ctx, iv, tabID); err != nil {
-				results = append(results, map[string]any{"step": i + 1, "op": name, "ok": true, "skipped": "nothing on the page shows " + iv})
-				continue
-			}
-		}
-		if _, has := args["tabId"]; !has && lastTab != nil && takesTab(name) {
-			args["tabId"] = lastTab // a step works in the tab the steps before it opened or went to
-		}
-		res := d.callTool(ctx, name, args)
-		if rt, ok := sm["retry"].(map[string]any); ok { // try again, with a pause, while it fails
-			for n := int(argNum(rt, "times", 0)); n > 0 && res["isError"] == true && ctx.Err() == nil; n-- {
-				sleep(ctx, time.Duration(argNum(rt, "delayMs", 500))*time.Millisecond)
-				res = d.callTool(ctx, name, args)
-			}
-		}
-		entry := map[string]any{"step": i + 1, "op": name, "ok": res["isError"] != true}
-		cont := stop && !strings.EqualFold(fmt.Sprint(sm["onError"]), "continue")
-		content, _ := res["content"].([]any)
-		for _, c := range content {
-			cm, _ := c.(map[string]any)
-			switch cm["type"] {
-			case "text":
-				var v any
-				txt, _ := cm["text"].(string)
-				if json.Unmarshal([]byte(txt), &v) != nil {
-					v = txt
-				}
-				if res["isError"] == true {
-					if vm, ok := v.(map[string]any); ok && vm["error"] != nil {
-						entry["error"] = vm["error"]
-						continue
-					}
-				}
-				if vm, ok := v.(map[string]any); ok && i < len(steps)-1 {
-					trimAfter(vm) // the steps before the last only need to say what happened; the last one shows the page
-				}
-				if vm, ok := v.(map[string]any); ok {
-					if id, ok := vm["tabId"]; ok && id != nil {
-						lastTab = id
-						entry["tabId"] = id
-					}
-				}
-				if entry["result"] == nil { // the first text is the answer; a picture's caption after it is not
-					entry["result"] = v
-					if sv, _ := sm["set"].(string); sv != "" {
-						vars[sv] = v // later steps can use it as $name or $name.field
-					}
-				}
-			case "image":
-				images = append(images, c)
-				entry["image"] = len(images)
-			}
-		}
-		results = append(results, entry)
-		if res["isError"] == true && cont {
-			break
-		}
-	}
-	if !keepAll && len(images) > 1 {
-		total := len(images)
-		images = images[total-1:] // only the last picture comes back; the steps that took the others say so
-		for _, r := range results {
-			if en, ok := r.(map[string]any); ok && en["image"] != nil && en["image"] != total {
-				delete(en, "image")
-				en["screenshot"] = "taken, not returned (screenshots: \"all\" returns every one)"
-			}
-		}
-	}
-	return batchResult{Text: map[string]any{"steps": results, "stopped": len(results) < len(steps)}, Images: images}, nil
+	return runScript(d, ctx, a, group)
 }
 
 // trimAfter cuts the "after" page snapshot of a step to its address, title and the start of its text.
@@ -665,21 +550,45 @@ var reStepRef = regexp.MustCompile(`^\$(\d+)\.(\w+)$`)
 // substituteVars replaces "$name" and "$name.field" with what an earlier step stored with set.
 func substituteVars(args map[string]any, vars map[string]any) {
 	for k, v := range args {
-		s, ok := v.(string)
-		if !ok || !strings.HasPrefix(s, "$") {
-			continue
-		}
-		name, field, _ := strings.Cut(s[1:], ".")
-		val, ok := vars[name]
-		if !ok {
-			continue
-		}
-		if field == "" {
-			args[k] = val
-		} else if m, ok := val.(map[string]any); ok && m[field] != nil {
-			args[k] = m[field]
+		switch x := v.(type) {
+		case string:
+			if r, ok := varValue(x, vars); ok {
+				args[k] = r
+			}
+		case map[string]any:
+			substituteVars(x, vars)
+		case []any:
+			for i, el := range x {
+				switch y := el.(type) {
+				case string:
+					if r, ok := varValue(y, vars); ok {
+						x[i] = r
+					}
+				case map[string]any:
+					substituteVars(y, vars)
+				}
+			}
 		}
 	}
+}
+
+// varValue is the value of "$name" or "$name.field" (ok false when s is not one, or the variable is not set).
+func varValue(s string, vars map[string]any) (any, bool) {
+	if !strings.HasPrefix(s, "$") {
+		return nil, false
+	}
+	name, field, _ := strings.Cut(s[1:], ".")
+	val, ok := vars[name]
+	if !ok {
+		return nil, false
+	}
+	if field == "" {
+		return val, true
+	}
+	if m, ok := val.(map[string]any); ok && m[field] != nil {
+		return m[field], true
+	}
+	return nil, false
 }
 
 func substituteRefs(args map[string]any, results []any, lastTab any) {
