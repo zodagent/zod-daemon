@@ -17,7 +17,7 @@ An open source MCP server in a single Go binary. No runtime to install, no cloud
 
 </div>
 
-The Zod daemon is a background program (one binary of about 8 MB, written in Go, nothing else to install) that gives Zod, and any [MCP](https://modelcontextprotocol.io) client such as **Claude Code, Cursor or Claude Desktop**, **41 tools** on your computer. It serves the **browser tools** through the [Zod Browser extension](https://github.com/zodagent/zod-browser-extension) (tabs, pages, forms, bookmarks, history, downloads, logged in as you), **file and shell tools** for the whole computer, **web search and page reading**, **other MCP servers as connectors**, and **scheduled JavaScript routines**. It has a command line, a local control API and an MCP endpoint, and it can start at login.
+The Zod daemon is a background program (one binary of about 8 MB, written in Go, nothing else to install) that gives Zod, and any [MCP](https://modelcontextprotocol.io) client such as **Claude Code, Cursor or Claude Desktop**, **49 tools** on your computer. It serves the **browser tools** through the [Zod Browser extension](https://github.com/zodagent/zod-browser-extension) (tabs, pages, forms, bookmarks, history, downloads, logged in as you), **file and shell tools** for the whole computer, **web search and page reading**, **other MCP servers as connectors**, and **scheduled JavaScript routines**. It has a command line, a local control API and an MCP endpoint, and it can start at login.
 
 **Status: early (0.8.3).** Tested on Linux, including against the real Chrome extension. The macOS and Windows builds compile and are published, but nobody has run them yet; see [Not done yet](#not-done-yet).
 
@@ -99,7 +99,7 @@ zod-daemon token                      the admin token, for scripts and MCP clien
 zod-daemon runtime install|use|status|remove   the JavaScript runtime (Bun) for routines
 zod-daemon task add|list|run|logs|enable|disable|remove   routines on a schedule
 zod-daemon model status [--json]|install|remove|auto [on|off]   the blind controller's model pack (unreleased, see below)
-zod-daemon access [files|shell|pairing on|off]  the file and shell tools, and self-pairing: show or switch
+zod-daemon access [files|shell|computer|pairing on|off]  the file, shell and computer tools, and self-pairing: show or switch
 zod-daemon tools                      the tools it offers
 zod-daemon status --check             exits 1 when it is not running (container health checks)
 zod-daemon mcp                        MCP over stdio (starts the daemon if needed)
@@ -109,13 +109,14 @@ The daemon keeps its files (admin token, state, log, config, routines) in its ow
 
 ## The tools
 
-41 tools, in four groups. `zod-daemon tools` prints the list with their descriptions.
+49 tools, in five groups. `zod-daemon tools` prints the list with their descriptions.
 
 | Group | Tools | Notes |
 |---|---|---|
 | **Browser (26)** | `browser_status`, `browser_tabs`, `browser_open`, `browser_navigate`, `browser_snapshot`, `browser_find`, `browser_wait_for`, `browser_wait`, `browser_hover`, `browser_click`, `browser_type`, `browser_fill`, `browser_select`, `browser_press`, `browser_scroll`, `browser_eval`, `browser_activate`, `browser_screenshot`, `browser_close_tab`, `browser_tab_actions`, `browser_windows`, `browser_tab_groups`, `browser_bookmarks`, `browser_history`, `browser_downloads`, `browser_recently_closed` | Through the [Chrome extension](https://github.com/zodagent/zod-browser-extension), in your own logged-in Chrome |
 | **Files (7)** | `fs_list`, `fs_stat`, `fs_read`, `fs_write`, `fs_mkdir`, `fs_move`, `fs_delete` | [Files and terminal](#files-and-terminal) |
 | **Shell (6)** | `shell_run`, `shell_start`, `shell_read`, `shell_write`, `shell_stop`, `shell_list` | [Files and terminal](#files-and-terminal) |
+| **Computer (8)** | `computer_screenshot`, `computer_screen_size`, `computer_move`, `computer_click`, `computer_drag`, `computer_type`, `computer_key`, `computer_scroll` | The whole desktop, not just Chrome: [Computer use](#computer-use) |
 | **Web (2)** | `web_fetch`, `web_search` | [Web tools](#web-tools) |
 
 Plus whatever **connectors** you start, named `<id>__<tool>`.
@@ -191,6 +192,14 @@ zod-daemon access files on
 ```
 
 `zod-daemon pause` switches every tool off, these included. Every call also needs the admin token.
+
+## Computer use
+
+`computer_*` tools control the whole desktop (any app, native file pickers included): a screenshot, the mouse and the keyboard. Coordinates are screen pixels as `computer_screen_size` reports them (0,0 top left); a screenshot is in those pixels unless `maxWidth` shrinks it (its `scale` says by how much). A switch like files and shell: `zod-daemon access computer on|off`, `ZOD_DAEMON_COMPUTER=1|0`; on by default on a daemon that listens on this computer only, off beyond it.
+
+- **Linux** (tested on Ubuntu GNOME, Wayland): input is written natively to `/dev/uinput` (a virtual keyboard and an absolute pointer; no helper program). The user needs the right to open `/dev/uinput` (`sudo setfacl -m u:$USER:rw /dev/uinput`, or a udev rule; the tool's error says how). Screenshots use the desktop portal; GNOME may ask the person once to allow it, and only they can approve. On X11 `scrot`, `maim`, `import` or `gnome-screenshot`, and `xdotool` for input, are used when present (not tested). Verified on GNOME Wayland against a GTK test window: pixel-exact move and click (left, right, double), scroll, drag, typing, key chords, and screenshots (no approval dialog appeared there). Typing assumes a US keyboard layout; characters outside ASCII are entered with Ctrl+Shift+U (GTK apps).
+- **macOS**: `screencapture` and CoreGraphics via `osascript`; needs Screen Recording and Accessibility permission, granted by the person. Written but not run yet.
+- **Windows**: not supported yet; the tools say so.
 
 ## Web tools
 
@@ -294,7 +303,7 @@ docker exec zod-daemon zod-daemon status            # the CLI works inside the c
 | `ZOD_DAEMON_PORT` | the port to listen on (default: the first free one of 8780 to 8789) |
 | `ZOD_DAEMON_HOST` | the address to listen on (default `127.0.0.1`; a container sets `0.0.0.0`) |
 | `ZOD_DAEMON_TOKEN` | the admin token (32 or more characters); needed beyond localhost |
-| `ZOD_DAEMON_FILES`, `ZOD_DAEMON_SHELL`, `ZOD_DAEMON_PAIRING` | `1` or `0`: the file tools, the shell tools, the extension's self-pairing (wins over the file) |
+| `ZOD_DAEMON_FILES`, `ZOD_DAEMON_SHELL`, `ZOD_DAEMON_COMPUTER`, `ZOD_DAEMON_PAIRING` | `1` or `0`: the file tools, the shell tools, the computer tools, the extension's self-pairing (wins over the file) |
 | `ZOD_DAEMON_AUTOUPDATE` | `1` or `0`: self-update (wins over the setting) |
 | `ZOD_DAEMON_BUN` | the Bun to run routines with |
 | `ZOD_DAEMON_NO_EXTENSION` | `1`: the installers do not install the extension |

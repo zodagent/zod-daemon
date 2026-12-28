@@ -1,3 +1,8 @@
+Adds desktop computer use.
+
+- New tool group `computer` (8 tools: `computer_screenshot`, `computer_screen_size`, `computer_move`, `computer_click`, `computer_drag`, `computer_type`, `computer_key`, `computer_scroll`): the whole screen, mouse and keyboard, not just Chrome. Switch: `zod-daemon access computer on|off` or `ZOD_DAEMON_COMPUTER`; on by default on this computer only, off when the daemon is exposed.
+- Linux: native `/dev/uinput` input and portal screenshots (checked on GNOME Wayland); X11 tools used when present. macOS is written but untested; Windows says it is not supported yet.
+
 Fixes the daemon disappearing after an update or restart on Linux.
 
 - Under systemd (the start-at-login service), `zod-daemon restart` and every self-update ended the run cleanly and started a child copy that systemd then killed with the service, so the daemon stayed down until the next login. It now exits with a failure status when it runs as its own systemd unit and lets systemd start the new program three seconds later. `zod-daemon stop` still stays stopped. (A daemon you start by hand in a terminal behaves as before.)

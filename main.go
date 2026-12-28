@@ -39,7 +39,7 @@ const help = `zod-daemon ` + "%s" + ` : tools, an MCP server and a control API f
   zod-daemon update [--check]          check for a newer daemon and install it (signed releases only)
   zod-daemon autoupdate [on|off]       whether the daemon and its extension copy update themselves
   zod-daemon extension install|update|status|path|open   the Chrome extension: download it, open Chrome at it, keep it current
-  zod-daemon access [files|shell|pairing on|off]   whether the daemon's file and shell tools are on, and whether the extension may pair the web app by itself
+  zod-daemon access [files|shell|computer|pairing on|off]   whether the daemon's file, shell and computer (screen, mouse, keyboard) tools are on, and whether the extension may pair the web app by itself
   zod-daemon runtime install|use|status|remove   the JavaScript runtime (Bun) that runs routines
   zod-daemon task add|list|run|logs|enable|disable|remove   routines the daemon runs on a schedule
   zod-daemon model status|install|remove|auto   the blind controller's model pack: download it, check it, keep it (it is only ever kept and checked, never acted on)
