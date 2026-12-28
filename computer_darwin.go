@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"image"
 	"image/png"
@@ -147,13 +148,6 @@ func (m *macDesk) wheel(ctx context.Context, dx, dy int) error {
 	return m.post(ctx, fmt.Sprintf(`var e=$.CGEventCreateScrollWheelEvent(null,1,2,%d,%d); $.CGEventPost($.kCGHIDEventTap,e);`, -dy, -dx))
 }
 
-var macKeys = map[string]int{"a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17,
-	"1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "equal": 24, "9": 25, "7": 26, "minus": 27, "8": 28, "0": 29, "rbracket": 30, "o": 31, "u": 32, "lbracket": 33,
-	"i": 34, "p": 35, "enter": 36, "l": 37, "j": 38, "apostrophe": 39, "k": 40, "semicolon": 41, "backslash": 42, "comma": 43, "slash": 44, "n": 45, "m": 46, "period": 47,
-	"tab": 48, "space": 49, "grave": 50, "backspace": 51, "escape": 53, "super": 55, "shift": 56, "capslock": 57, "alt": 58, "ctrl": 59, "kpenter": 76,
-	"f5": 96, "f6": 97, "f7": 98, "f3": 99, "f8": 100, "f9": 101, "f11": 103, "f10": 109, "f12": 111, "home": 115, "pageup": 116, "delete": 117, "f4": 118, "end": 119,
-	"f2": 120, "pagedown": 121, "f1": 122, "left": 123, "right": 124, "down": 125, "up": 126}
-
 var macFlags = map[string]uint64{"super": 0x100000, "shift": 0x20000, "alt": 0x80000, "ctrl": 0x40000}
 
 func (m *macDesk) key(ctx context.Context, name string, down bool) error {
@@ -209,4 +203,75 @@ func (m *macDesk) typeText(ctx context.Context, text string) (string, error) {
 	flush()
 	_, err := osascript(ctx, "", `tell application "System Events"`+"\n"+strings.Join(parts, "\n")+"\nend tell")
 	return "", err
+}
+
+// ── windows, focus and controls by name (AppKit through JXA; System Events for controls) ────────────────────────
+// Window titles need the Screen Recording permission (macOS hides them otherwise); controls need Accessibility.
+
+const macWindowsJS = `ObjC.import('Cocoa'); ObjC.import('CoreGraphics');
+var front = ObjC.unwrap($.NSWorkspace.sharedWorkspace.frontmostApplication.localizedName);
+var list = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements, 0)));
+var out = [], seenFront = false;
+list.forEach(function (w) {
+  if (w.kCGWindowLayer !== 0) return;
+  var b = w.kCGWindowBounds; if (b.Width < 50 || b.Height < 30) return;
+  var app = w.kCGWindowOwnerName || '', f = (app === front && !seenFront); if (f) seenFront = true;
+  out.push({ id: String(w.kCGWindowNumber), app: app, title: w.kCGWindowName || '', role: 'window', focused: f, x: Math.round(b.X), y: Math.round(b.Y), w: Math.round(b.Width), h: Math.round(b.Height) });
+});
+JSON.stringify(out);`
+
+func (m *macDesk) windows(ctx context.Context) ([]winInfo, error) {
+	s, err := osascript(ctx, "JavaScript", macWindowsJS)
+	if err != nil {
+		return nil, err
+	}
+	var raw []struct {
+		ID, App, Title, Role string
+		Focused              bool
+		X, Y, W, H           int
+	}
+	if err := json.Unmarshal([]byte(s), &raw); err != nil {
+		return nil, fmt.Errorf("could not read the window list: %v", err)
+	}
+	out := make([]winInfo, len(raw))
+	for i, r := range raw {
+		out[i] = winInfo{ID: r.ID, App: r.App, Title: r.Title, Role: r.Role, Focused: r.Focused, X: r.X, Y: r.Y, W: r.W, H: r.H}
+	}
+	return out, nil
+}
+
+func asEsc(s string) string { return strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) }
+
+func (m *macDesk) grabFocus(ctx context.Context, win winInfo) error {
+	script := fmt.Sprintf(`tell application "%s" to activate`+"\n"+`tell application "System Events" to tell process "%s" to perform action "AXRaise" of (first window whose title is "%s")`,
+		asEsc(win.App), asEsc(win.App), asEsc(win.Title))
+	if _, err := osascript(ctx, "", script); err != nil {
+		// raising a specific window can fail (no title, or no Accessibility); the app itself is in front
+		_, err2 := osascript(ctx, "", fmt.Sprintf(`tell application "%s" to activate`, asEsc(win.App)))
+		return err2
+	}
+	return nil
+}
+
+func (m *macDesk) findElement(ctx context.Context, win winInfo, name, role string) (x, y, w, h int, err error) {
+	script := fmt.Sprintf(`tell application "System Events" to tell process "%s"
+set e to first UI element of (entire contents of (first window whose title is "%s")) whose name is "%s"
+set p to position of e
+set s to size of e
+return (item 1 of p as text) & "," & (item 2 of p as text) & "," & (item 1 of s as text) & "," & (item 2 of s as text)
+end tell`, asEsc(win.App), asEsc(win.Title), asEsc(name))
+	out, err := osascript(ctx, "", script)
+	if err != nil {
+		return 0, 0, 0, 0, fmt.Errorf("no control named %q in the window %q (%v)", name, win.Title, err)
+	}
+	f := strings.Split(strings.TrimSpace(out), ",")
+	if len(f) != 4 {
+		return 0, 0, 0, 0, fmt.Errorf("could not read the control's box from %q", out)
+	}
+	n := make([]int, 4)
+	for i := range f {
+		v, _ := strconv.ParseFloat(strings.TrimSpace(f[i]), 64)
+		n[i] = int(v)
+	}
+	return n[0], n[1], n[2], n[3], nil
 }

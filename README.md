@@ -17,7 +17,7 @@ An open source MCP server in a single Go binary. No runtime to install, no cloud
 
 </div>
 
-The Zod daemon is a background program (one binary of about 8 MB, written in Go, nothing else to install) that gives Zod, and any [MCP](https://modelcontextprotocol.io) client such as **Claude Code, Cursor or Claude Desktop**, **55 tools** on your computer. It serves the **browser tools** through the [Zod Browser extension](https://github.com/zodagent/zod-browser-extension) (tabs, pages, forms, bookmarks, history, downloads, logged in as you), **file and shell tools** for the whole computer, **web search and page reading**, **other MCP servers as connectors**, and **scheduled JavaScript routines**. It has a command line, a local control API and an MCP endpoint, and it can start at login.
+The Zod daemon is a background program (one binary of about 8 MB, written in Go, nothing else to install) that gives Zod, and any [MCP](https://modelcontextprotocol.io) client such as **Claude Code, Cursor or Claude Desktop**, **57 tools** on your computer. It serves the **browser tools** through the [Zod Browser extension](https://github.com/zodagent/zod-browser-extension) (tabs, pages, forms, bookmarks, history, downloads, logged in as you), **file and shell tools** for the whole computer, **web search and page reading**, **other MCP servers as connectors**, and **scheduled JavaScript routines**. It has a command line, a local control API and an MCP endpoint, and it can start at login.
 
 **Status: early (0.8.3).** Tested on Linux, including against the real Chrome extension. The macOS and Windows builds compile and are published, but nobody has run them yet; see [Not done yet](#not-done-yet).
 
@@ -108,14 +108,14 @@ The daemon keeps its files (admin token, state, log, config, routines) in its ow
 
 ## The tools
 
-55 tools, in five groups. `zod-daemon tools` prints the list with their descriptions.
+57 tools, in five groups. `zod-daemon tools` prints the list with their descriptions.
 
 | Group | Tools | Notes |
 |---|---|---|
 | **Browser (28)** | `browser_status`, `browser_tabs`, `browser_open`, `browser_navigate`, `browser_snapshot`, `browser_find`, `browser_wait_for`, `browser_wait`, `browser_hover`, `browser_click`, `browser_type`, `browser_fill`, `browser_select`, `browser_press`, `browser_scroll`, `browser_eval`, `browser_activate`, `browser_screenshot`, `browser_close_tab`, `browser_tab_actions`, `browser_windows`, `browser_tab_groups`, `browser_bookmarks`, `browser_history`, `browser_downloads`, `browser_recently_closed`, `browser_upload`, `browser_batch` | Through the [Chrome extension](https://github.com/zodagent/zod-browser-extension), in your own logged-in Chrome |
 | **Files (7)** | `fs_list`, `fs_stat`, `fs_read`, `fs_write`, `fs_mkdir`, `fs_move`, `fs_delete` | [Files and terminal](#files-and-terminal) |
 | **Shell (6)** | `shell_run`, `shell_start`, `shell_read`, `shell_write`, `shell_stop`, `shell_list` | [Files and terminal](#files-and-terminal) |
-| **Computer (12)** | `computer_screenshot`, `computer_screen_size`, `computer_move`, `computer_click`, `computer_drag`, `computer_mouse`, `computer_wait`, `computer_type`, `computer_key`, `computer_scroll`, `computer_batch`, `computer_pick_file` | The whole desktop, not just Chrome: [Computer use](#computer-use) |
+| **Computer (14)** | `computer_screenshot`, `computer_screen_size`, `computer_move`, `computer_click`, `computer_drag`, `computer_mouse`, `computer_wait`, `computer_type`, `computer_key`, `computer_scroll`, `computer_batch`, `computer_pick_file`, `computer_windows`, `computer_focus` | The whole desktop, not just Chrome: [Computer use](#computer-use) |
 | **Web (2)** | `web_fetch`, `web_search` | [Web tools](#web-tools) |
 
 Plus whatever **connectors** you start, named `<id>__<tool>`.
@@ -211,10 +211,10 @@ zod-daemon access files on
 
 `computer_*` tools control the whole desktop (any app, native file pickers included): a screenshot, the mouse and the keyboard. Coordinates are screen pixels as `computer_screen_size` reports them (0,0 top left); a screenshot is in those pixels unless `maxWidth` shrinks it (its `scale` says by how much). A switch like files and shell: `zod-daemon access computer on|off`, `ZOD_DAEMON_COMPUTER=1|0`; on by default on a daemon that listens on this computer only, off beyond it.
 
-- **Linux** (tested on Ubuntu GNOME, Wayland): input is written natively to `/dev/uinput` (a virtual keyboard and an absolute pointer; no helper program). The user needs the right to open `/dev/uinput` (`sudo setfacl -m u:$USER:rw /dev/uinput`, or a udev rule; the tool's error says how). Screenshots use the desktop portal; GNOME may ask the person once to allow it, and only they can approve. On X11 `scrot`, `maim`, `import` or `gnome-screenshot`, and `xdotool` for input, are used when present (not tested). Verified on GNOME Wayland against a GTK test window: pixel-exact move and click (left, right, double), scroll, drag, typing, key chords, and screenshots (no approval dialog appeared there). Typing assumes a US keyboard layout; characters outside ASCII are entered with Ctrl+Shift+U (GTK apps).
+- **Linux** (tested on Ubuntu GNOME, Wayland): input is written natively to `/dev/uinput` (a virtual keyboard and an absolute pointer; no helper program). The user needs the right to open `/dev/uinput` (`sudo setfacl -m u:$USER:rw /dev/uinput`, or a udev rule; the tool's error says how). Screenshots use the desktop portal; GNOME may ask the person once to allow it, and only they can approve. On X11 `scrot`, `maim`, `import` or `gnome-screenshot`, and `xdotool` for input, are used when present (not tested). Typing assumes a US keyboard layout; characters outside ASCII are entered with Ctrl+Shift+U (GTK apps). Verified on GNOME Wayland against a GTK test window: pixel-exact move and click (left, right, double), scroll, drag, typing, key chords and screenshots. Windows, focus and controls by name come from the accessibility bus (AT-SPI): `computer_windows`, `computer_focus`, a `window` guard on every input tool, `computer_click {name}`.
 - **Cleanup**: the virtual keyboard and pointer exist only while in use: they are let go after 60 s idle (and when the daemon stops) and made again on the next call.
-- **macOS**: `screencapture` and CoreGraphics via `osascript`; needs Screen Recording and Accessibility permission, granted by the person. Written but not run yet.
-- **Windows**: not supported yet; the tools say so.
+- **macOS: written from Apple's documentation, NOT YET RUN** (no Mac was available): `screencapture`; the pointer and keys are CoreGraphics events posted by `osascript -l JavaScript`; typing is System Events `keystroke`; windows come from `CGWindowListCopyWindowInfo`. macOS asks the person once for Screen Recording (screenshots, window titles) and Accessibility (mouse, keyboard, controls by name) for the program that runs the daemon; only they can grant it.
+- **Windows: written from Microsoft's documentation, NOT YET RUN** (no Windows machine was available): one long-lived PowerShell compiles a small user32 helper (`SetCursorPos`, `mouse_event`, `keybd_event`, `SendInput` with `KEYEVENTF_UNICODE` for any text), takes screenshots with `System.Drawing`, lists windows with `EnumWindows` and finds controls by name with UI Automation. It is DPI aware (coordinates are physical pixels) and covers the main display. No permission dialog exists on Windows; a program running as administrator ignores input from one that is not.
 
 ## Web tools
 

@@ -74,17 +74,17 @@ func theDesktop() (desktop, error) {
 
 func init() {
 	localTools = append(localTools,
-		tool{Name: "computer_screenshot", Group: "computer", Spec: "x:n? y:n? width:n? height:n? region:a? maxWidth:n? format:s? quality:n?", Desc: "A picture of the person's whole screen (to click on what you see in a shrunken picture, pass space: \"shot\" to the click, move, drag or scroll with the picture's own pixel coordinates: no arithmetic) (every app, not just Chrome), as an image. Returns it in the screen's own pixels (see computer_screen_size) unless maxWidth makes it smaller; the result says its scale. x, y, width, height take just that part of the screen. format jpeg (default) or png. The first time on a Wayland desktop the person may have to approve a one-time permission dialog.", Local: computerScreenshot},
+		tool{Name: "computer_screenshot", Group: "computer", Spec: "x:n? y:n? width:n? height:n? region:a? window:s? maxWidth:n? format:s? quality:n?", Desc: "A picture of the person's whole screen (to click on what you see in a shrunken picture, pass space: \"shot\" to the click, move, drag or scroll with the picture's own pixel coordinates: no arithmetic) (every app, not just Chrome), as an image. Returns it in the screen's own pixels (see computer_screen_size) unless maxWidth makes it smaller; the result says its scale. x, y, width, height take just that part of the screen. format jpeg (default) or png. The first time on a Wayland desktop the person may have to approve a one-time permission dialog.", Local: computerScreenshot},
 		tool{Name: "computer_screen_size", Group: "computer", Spec: "", Desc: "The screen's size in the pixels every computer_* tool uses (0,0 is the top left), the display scale, where the pointer was last put, and what does the screenshots and the input on this computer (and what is missing).", Local: computerScreenSize},
-		tool{Name: "computer_move", Group: "computer", Spec: "x:n y:n space:s? shotId:s?", Desc: "Move the mouse pointer to a point of the screen.", Local: computerMove},
-		tool{Name: "computer_click", Group: "computer", Spec: "x:n? y:n? button:s? double:b? triple:b? modifiers:s? space:s? shotId:s?", Desc: "Click the mouse, at x, y (the pointer goes there first) or where the pointer is. button left (default), right or middle; double: true double-clicks, triple: true triple-clicks (selects a line). modifiers is keys held during the click, for example \"ctrl\" or \"shift+ctrl\".", Local: computerClick},
-		tool{Name: "computer_drag", Group: "computer", Spec: "fromX:n fromY:n toX:n toY:n button:s? modifiers:s? space:s? shotId:s?", Desc: "Press the mouse at one point, move to another and let go: drag and drop, selecting text, moving a window or a slider.", Local: computerDrag},
-		tool{Name: "computer_type", Group: "computer", Spec: "text:s delayMs:n?", Desc: "Type text with the keyboard into whatever has the focus (a new line is Enter). Click the field first. delayMs is the pause between keys (default 8). For a key combination or a special key use computer_key.", Local: computerType},
-		tool{Name: "computer_key", Group: "computer", Spec: "key:s repeat:n?", Desc: "Press a key or a combination: \"Return\", \"Escape\", \"ctrl+l\", \"alt+Tab\", \"ctrl+shift+t\", \"super\", \"F5\", \"Page_Down\", \"ctrl+a\". Several presses in a row can be separated by spaces (\"Tab Tab Return\"). repeat presses it that many times.", Local: computerKey},
+		tool{Name: "computer_move", Group: "computer", Spec: "x:n y:n space:s? shotId:s? window:s?", Desc: "Move the mouse pointer to a point of the screen.", Local: computerMove},
+		tool{Name: "computer_click", Group: "computer", Spec: "x:n? y:n? name:s? role:s? button:s? double:b? triple:b? modifiers:s? space:s? shotId:s? window:s?", Desc: "Click the mouse, at x, y (the pointer goes there first) or where the pointer is. button left (default), right or middle; double: true double-clicks, triple: true triple-clicks (selects a line). modifiers is keys held during the click, for example \"ctrl\" or \"shift+ctrl\".", Local: computerClick},
+		tool{Name: "computer_drag", Group: "computer", Spec: "fromX:n fromY:n toX:n toY:n button:s? modifiers:s? space:s? shotId:s? window:s?", Desc: "Press the mouse at one point, move to another and let go: drag and drop, selecting text, moving a window or a slider.", Local: computerDrag},
+		tool{Name: "computer_type", Group: "computer", Spec: "text:s into:s? delayMs:n? window:s?", Desc: "Type text with the keyboard into whatever has the focus (a new line is Enter). Click the field first. delayMs is the pause between keys (default 8). For a key combination or a special key use computer_key.", Local: computerType},
+		tool{Name: "computer_key", Group: "computer", Spec: "key:s repeat:n? window:s?", Desc: "Press a key or a combination: \"Return\", \"Escape\", \"ctrl+l\", \"alt+Tab\", \"ctrl+shift+t\", \"super\", \"F5\", \"Page_Down\", \"ctrl+a\". Several presses in a row can be separated by spaces (\"Tab Tab Return\"). repeat presses it that many times.", Local: computerKey},
 		tool{Name: "computer_pick_file", Group: "computer", Spec: "path:s save:b? then:s?", Desc: "Finish a native file dialog that is open on screen (the one a paperclip, Upload or Save button opened): types the full path of the file and confirms. On Linux and macOS, in one call. Prefer browser_upload when the page has a file input; use this when a real dialog is already showing. save: true for a Save dialog (the file need not exist yet). Ends with a screenshot.", Local: computerPickFile},
-		tool{Name: "computer_mouse", Group: "computer", Spec: "action:s button:s? x:n? y:n? space:s? shotId:s?", Desc: "Input goes to the window that has the focus. Press or release a mouse button on its own (action down or up; button left, right or middle; x, y first moves the pointer there). For gestures computer_drag cannot do: hold, move with computer_move, look with computer_screenshot, then release. Always release what you pressed.", Local: computerMouse},
+		tool{Name: "computer_mouse", Group: "computer", Spec: "action:s button:s? x:n? y:n? space:s? shotId:s? window:s?", Desc: "Input goes to the window that has the focus. Press or release a mouse button on its own (action down or up; button left, right or middle; x, y first moves the pointer there). For gestures computer_drag cannot do: hold, move with computer_move, look with computer_screenshot, then release. Always release what you pressed.", Local: computerMouse},
 		tool{Name: "computer_wait", Group: "computer", Spec: "seconds:n", Desc: "Wait up to 10 seconds (a dialog opening, a page loading), then look with computer_screenshot.", Local: computerWait},
-		tool{Name: "computer_scroll", Group: "computer", Spec: "x:n? y:n? direction:s amount:n? space:s? shotId:s?", Desc: "Turn the mouse wheel at x, y (or where the pointer is): direction up, down, left or right; amount in wheel steps (default 3).", Local: computerScroll},
+		tool{Name: "computer_scroll", Group: "computer", Spec: "x:n? y:n? direction:s amount:n? space:s? shotId:s? window:s?", Desc: "Turn the mouse wheel at x, y (or where the pointer is): direction up, down, left or right; amount in wheel steps (default 3).", Local: computerScroll},
 	)
 }
 
@@ -241,7 +241,7 @@ func computerMove(_ *Daemon, ctx context.Context, a map[string]any) (any, error)
 	if err0 != nil {
 		return nil, err0
 	}
-	return withDesk(ctx, func(d desktop) (any, error) {
+	return withInput(ctx, a, func(d desktop) (any, error) {
 		in, err := d.info(ctx)
 		if err != nil {
 			return nil, err
@@ -314,12 +314,19 @@ func computerClick(_ *Daemon, ctx context.Context, a map[string]any) (any, error
 	if argBool(a, "triple", false) {
 		n = 3
 	}
-	return withDesk(ctx, func(d desktop) (any, error) {
+	return withInput(ctx, a, func(d desktop) (any, error) {
 		in, err := d.info(ctx)
 		if err != nil {
 			return nil, err
 		}
 		x, y := pointerX, pointerY
+		if nm := argStr(a, "name"); nm != "" { // a control by its accessible name: no picture, no coordinates
+			cx, cy, _, err := resolveName(ctx, d, argStr(a, "window"), nm, argStr(a, "role"))
+			if err != nil {
+				return nil, err
+			}
+			a = map[string]any{"x": float64(cx), "y": float64(cy), "button": a["button"], "double": a["double"], "triple": a["triple"], "modifiers": a["modifiers"]}
+		}
 		if a["x"] != nil || a["y"] != nil {
 			if x, y, err = point(a, "x", "y", in); err != nil {
 				return nil, err
@@ -366,7 +373,7 @@ func computerMouse(_ *Daemon, ctx context.Context, a map[string]any) (any, error
 	if err != nil {
 		return nil, err
 	}
-	return withDesk(ctx, func(d desktop) (any, error) {
+	return withInput(ctx, a, func(d desktop) (any, error) {
 		in, err := d.info(ctx)
 		if err != nil {
 			return nil, err
@@ -407,7 +414,7 @@ func computerDrag(_ *Daemon, ctx context.Context, a map[string]any) (any, error)
 	if err != nil {
 		return nil, err
 	}
-	return withDesk(ctx, func(d desktop) (any, error) {
+	return withInput(ctx, a, func(d desktop) (any, error) {
 		in, err := d.info(ctx)
 		if err != nil {
 			return nil, err
@@ -469,7 +476,21 @@ func computerType(_ *Daemon, ctx context.Context, a map[string]any) (any, error)
 	if len(text) > 20000 {
 		return nil, errors.New("that is more than 20000 characters: type it in pieces, or write it to a file (fs_write) and use the app's own open or paste")
 	}
-	return withDesk(ctx, func(d desktop) (any, error) {
+	return withInput(ctx, a, func(d desktop) (any, error) {
+		if into := argStr(a, "into"); into != "" { // click the control that has this name first
+			cx, cy, _, err := resolveName(ctx, d, argStr(a, "window"), into, "")
+			if err != nil {
+				return nil, err
+			}
+			if err := d.movePointer(ctx, cx, cy); err != nil {
+				return nil, err
+			}
+			sleep(ctx, 40*time.Millisecond)
+			_ = d.button(ctx, 1, true)
+			sleep(ctx, 30*time.Millisecond)
+			_ = d.button(ctx, 1, false)
+			sleep(ctx, 150*time.Millisecond)
+		}
 		note, err := d.typeText(withTypeDelay(ctx, argNum(a, "delayMs", 8)), text)
 		if err != nil {
 			return nil, err
@@ -509,7 +530,7 @@ func computerKey(_ *Daemon, ctx context.Context, a map[string]any) (any, error) 
 	if repeat < 1 || repeat > 100 {
 		return nil, errors.New("repeat is from 1 to 100")
 	}
-	return withDesk(ctx, func(d desktop) (any, error) {
+	return withInput(ctx, a, func(d desktop) (any, error) {
 		for r := 0; r < repeat; r++ {
 			for _, c := range combos {
 				if err := pressCombo(ctx, d, c); err != nil {
@@ -550,7 +571,7 @@ func computerScroll(_ *Daemon, ctx context.Context, a map[string]any) (any, erro
 	if err != nil {
 		return nil, err
 	}
-	return withDesk(ctx, func(d desktop) (any, error) {
+	return withInput(ctx, a, func(d desktop) (any, error) {
 		in, err := d.info(ctx)
 		if err != nil {
 			return nil, err
@@ -641,6 +662,11 @@ func computerScreenshot(_ *Daemon, ctx context.Context, a map[string]any) (any, 
 		region, err := regionOf(a, in)
 		if err != nil {
 			return nil, err
+		}
+		if wq := argStr(a, "window"); wq != "" {
+			if region, _, err = windowRegion(ctx, d, wq, in); err != nil {
+				return nil, err
+			}
 		}
 		pic, scale, err := shape(img, in, region, int(argNum(a, "maxWidth", 0)))
 		if err != nil {
