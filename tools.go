@@ -31,7 +31,7 @@ var tools = []tool{
 	{"browser_activate", "activate", "tabId:n", "Bring a tab to the front and work in it.", 0, "browser", nil},
 	{"browser_screenshot", "screenshot", tab, "A picture of the tab as it looks now (the browser window). Takes no focus.", 0, "browser", nil},
 	{"browser_click", "click", "ref:n? target:s? x:n? y:n? picture:b? button:s? double:b? force:b? label:s? " + tab, "Click an element by its ref (from browser_snapshot or browser_find), by the text it shows (target: \"Send\", no snapshot needed), or at a point x, y. Returns the page after. A native file picker or any dialog outside the page cannot be clicked here: use computer_screenshot and computer_click.", 0, "browser", nil},
-	{"browser_type", "type", "ref:n? target:s? text:s clear:b? submit:b? label:s? " + tab, "Type into a field by its ref, or by its label or placeholder (target: \"Subject\"), the way a keyboard does. clear (default) replaces; submit presses Enter afterwards.", 0, "browser", nil},
+	{"browser_type", "type", "ref:n? target:s? text:s clear:b? submit:b? send:b? label:s? " + tab, "Type into a field by its ref, or by its label or placeholder (target: \"Subject\"), the way a keyboard does. clear (default) replaces; submit presses Enter afterwards; send: true (or submit: \"auto\") sends the message: it clicks the page's Send button when there is one (a mail body takes Enter as a new line), otherwise presses Enter.", 0, "browser", nil},
 	{"browser_select", "select", "ref:n? target:s? value:s " + tab, "Choose an option in a dropdown by its ref (or target, the text of the field), by value or visible text.", 0, "browser", nil},
 	{"browser_press", "press", "key:s " + tab, "Press a key or combination (Enter, Escape, Tab, ArrowDown, Control+a, ...) where the focus is.", 0, "browser", nil},
 	{"browser_scroll", "scroll", "direction:s amount:n? ref:n? " + tab, "Scroll: direction up, down, top, bottom, or \"to\" with a ref to bring that element into view.", 0, "browser", nil},
@@ -46,7 +46,7 @@ var tools = []tool{
 	{"browser_recently_closed", "recent", "op:s sessionId:s? limit:n?", "Recently closed tabs and windows: op list or restore.", 0, "browser", nil},
 }
 
-var kinds = map[string]string{"n": "number", "s": "string", "b": "boolean", "a": "array", "o": "array", "m": "object"}
+var kinds = map[string]string{"n": "number", "s": "string", "b": "boolean", "a": "array", "o": "array", "t": "array", "m": "object"}
 
 // schema turns "name:type" (n number, s string, b boolean, a array of numbers, o array of objects; a trailing ? is optional) into a JSON schema.
 func schema(spec string) map[string]any {
@@ -59,6 +59,8 @@ func schema(spec string) map[string]any {
 		switch t {
 		case "a":
 			props[name] = map[string]any{"type": "array", "items": map[string]any{"type": "number"}}
+		case "t":
+			props[name] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
 		case "o":
 			props[name] = map[string]any{"type": "array", "items": map[string]any{"type": "object"}}
 		case "m":

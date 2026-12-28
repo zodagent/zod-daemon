@@ -17,7 +17,7 @@ An open source MCP server in a single Go binary. No runtime to install, no cloud
 
 </div>
 
-The Zod daemon is a background program (one binary of about 8 MB, written in Go, nothing else to install) that gives Zod, and any [MCP](https://modelcontextprotocol.io) client such as **Claude Code, Cursor or Claude Desktop**, **57 tools** on your computer. It serves the **browser tools** through the [Zod Browser extension](https://github.com/zodagent/zod-browser-extension) (tabs, pages, forms, bookmarks, history, downloads, logged in as you), **file and shell tools** for the whole computer, **web search and page reading**, **other MCP servers as connectors**, and **scheduled JavaScript routines**. It has a command line, a local control API and an MCP endpoint, and it can start at login.
+The Zod daemon is a background program (one binary of about 8 MB, written in Go, nothing else to install) that gives Zod, and any [MCP](https://modelcontextprotocol.io) client such as **Claude Code, Cursor or Claude Desktop**, **61 tools** on your computer. It serves the **browser tools** through the [Zod Browser extension](https://github.com/zodagent/zod-browser-extension) (tabs, pages, forms, bookmarks, history, downloads, logged in as you), **file and shell tools** for the whole computer, **web search and page reading**, **other MCP servers as connectors**, and **scheduled JavaScript routines**. It has a command line, a local control API and an MCP endpoint, and it can start at login.
 
 **Status: early (0.8.3).** Tested on Linux, including against the real Chrome extension. The macOS and Windows builds compile and are published, but nobody has run them yet; see [Not done yet](#not-done-yet).
 
@@ -108,11 +108,11 @@ The daemon keeps its files (admin token, state, log, config, routines) in its ow
 
 ## The tools
 
-57 tools, in five groups. `zod-daemon tools` prints the list with their descriptions.
+61 tools, in five groups. `zod-daemon tools` prints the list with their descriptions.
 
 | Group | Tools | Notes |
 |---|---|---|
-| **Browser (28)** | `browser_status`, `browser_tabs`, `browser_open`, `browser_navigate`, `browser_snapshot`, `browser_find`, `browser_wait_for`, `browser_wait`, `browser_hover`, `browser_click`, `browser_type`, `browser_fill`, `browser_select`, `browser_press`, `browser_scroll`, `browser_eval`, `browser_activate`, `browser_screenshot`, `browser_close_tab`, `browser_tab_actions`, `browser_windows`, `browser_tab_groups`, `browser_bookmarks`, `browser_history`, `browser_downloads`, `browser_recently_closed`, `browser_upload`, `browser_batch` | Through the [Chrome extension](https://github.com/zodagent/zod-browser-extension), in your own logged-in Chrome |
+| **Browser (32)** | `browser_status`, `browser_tabs`, `browser_open`, `browser_navigate`, `browser_snapshot`, `browser_find`, `browser_wait_for`, `browser_wait`, `browser_hover`, `browser_click`, `browser_type`, `browser_fill`, `browser_select`, `browser_press`, `browser_scroll`, `browser_eval`, `browser_activate`, `browser_screenshot`, `browser_close_tab`, `browser_tab_actions`, `browser_windows`, `browser_tab_groups`, `browser_bookmarks`, `browser_history`, `browser_downloads`, `browser_recently_closed`, `browser_upload`, `browser_batch`, `gmail_send`, `instagram_dm`, `whatsapp_send`, `linkedin_message` | Through the [Chrome extension](https://github.com/zodagent/zod-browser-extension), in your own logged-in Chrome |
 | **Files (7)** | `fs_list`, `fs_stat`, `fs_read`, `fs_write`, `fs_mkdir`, `fs_move`, `fs_delete` | [Files and terminal](#files-and-terminal) |
 | **Shell (6)** | `shell_run`, `shell_start`, `shell_read`, `shell_write`, `shell_stop`, `shell_list` | [Files and terminal](#files-and-terminal) |
 | **Computer (14)** | `computer_screenshot`, `computer_screen_size`, `computer_move`, `computer_click`, `computer_drag`, `computer_mouse`, `computer_wait`, `computer_type`, `computer_key`, `computer_scroll`, `computer_batch`, `computer_pick_file`, `computer_windows`, `computer_focus` | The whole desktop, not just Chrome: [Computer use](#computer-use) |
@@ -204,6 +204,8 @@ zod-daemon access files on
 - **`space: "shot"`** on `computer_click`, `computer_move`, `computer_drag`, `computer_scroll`: coordinates read off the last (shrunken) screenshot, no arithmetic.
 - **Batches follow the tab**: a step runs in the tab the steps before it opened or went to (`tabId: "$last"`, or `"$2.tabId"` for step 2's), and `browser_close_tab` on a tab that is already gone answers `closed: false, reason: "gone"` instead of failing.
 - **`shotId`**: every screenshot says its `shotId`; pass it with `space: "shot"` to click in that picture's pixels even after newer screenshots. `computer_screenshot` also takes `region: [x, y, width, height]`.
+- **Sending, waiting, events**: `browser_type` with `send: true` (or `submit: "auto"`) clicks the page's Send button when there is one (a mail body takes Enter as a new line) and otherwise presses Enter, and says which. `then: { waitFor: "text", screenshot: true }` waits and shows. A click that opens a native window (a file picker) answers `events: [{type: "fileChooserOpened", ...}]` so nobody clicks twice; `computer_pick_file` then finishes it (it focuses the dialog, types the path and confirms; checked against Chrome's real "Open File" dialog on GNOME). `browser_windows` reports `focused: false` when another program has the focus and `null` when it cannot tell which Chrome window it is. Batch steps take `set`, `ifVisible`, `retry`, `onError: "continue"`; only the last screenshot comes back unless `screenshots: "all"`.
+- **Recipes**: `gmail_send {to, subject, body, attachments, send}` (draft unless `send: true`; checked on real Gmail: compose opened, the attachment's chip showed, draft discarded, nothing sent), and `instagram_dm`, `whatsapp_send`, `linkedin_message`, which open the conversation, type once, check the text is there exactly once and send only with `send: true`. Those three are written but NOT tested on the real sites (opening a thread would send read receipts to a real person).
 - **`browser_eval`** takes a single expression (`document.title`) without `return`.
 - Open MCP sessions learn about new or removed tools by themselves (`notifications/tools/list_changed`).
 

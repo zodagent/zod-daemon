@@ -60,7 +60,25 @@ func (d *Daemon) callTool(ctx context.Context, name string, args map[string]any)
 		a[k] = v
 	}
 	then, _ := a["then"].(string)
+	var thenMap map[string]any
+	if m, ok := a["then"].(map[string]any); ok { // then: { waitFor: "text", screenshot: true }
+		thenMap = m
+		if argBool(m, "screenshot", false) || fmt.Sprint(m["screenshot"]) == "last" {
+			then = "screenshot"
+		}
+	}
 	delete(a, "then")
+	auto := false
+	if name == "browser_type" {
+		if s, _ := a["submit"].(string); strings.EqualFold(s, "auto") {
+			auto = true
+			delete(a, "submit")
+		}
+		if argBool(a, "send", false) {
+			auto = true
+		}
+		delete(a, "send")
+	}
 	verbose := argBool(a, "verbose", false)
 	delete(a, "verbose")
 	if t.Group == "browser" {
@@ -77,6 +95,10 @@ func (d *Daemon) callTool(ctx context.Context, name string, args map[string]any)
 			}
 		}
 	}
+	var before map[string]winInfo
+	if name == "browser_click" || name == "browser_press" || name == "browser_upload" {
+		before = d.windowSet(ctx) // to tell the caller when the click opened a native window (a file picker)
+	}
 	res := d.callToolCore(ctx, name, a)
 	if name == "browser_close_tab" && res["isError"] == true && strings.Contains(strings.ToLower(resultText(res)), "no tab with id") {
 		return textOut(map[string]any{"ok": true, "closed": false, "reason": "gone", "tabId": a["tabId"]}, false) // already closed: nothing to do
@@ -89,6 +111,30 @@ func (d *Daemon) callTool(ctx context.Context, name string, args map[string]any)
 	}
 	if bt, ok := browserTool(name); ok && !verbose && compactCmds[bt.Cmd] {
 		res = compactResult(res)
+	}
+	if auto && res["isError"] != true {
+		res = d.autoSend(ctx, a, res)
+	}
+	if before != nil && res["isError"] != true {
+		if ev := d.newWindows(ctx, before); len(ev) > 0 {
+			addToResult(res, "events", ev)
+		}
+	}
+	if name == "browser_windows" && res["isError"] != true {
+		d.honestFocus(ctx, res)
+	}
+	if thenMap != nil && res["isError"] != true {
+		if w := argStr(thenMap, "waitFor"); w != "" && t.Group == "browser" {
+			wa := map[string]any{"text": w, "seconds": argNum(thenMap, "timeoutSec", 10)}
+			if a["tabId"] != nil {
+				wa["tabId"] = a["tabId"]
+			}
+			if _, err := d.relay(ctx, "waitfor", wa, 30*time.Second); err != nil {
+				addToResult(res, "waitFor", map[string]any{"text": w, "met": false, "note": err.Error()})
+			} else {
+				addToResult(res, "waitFor", map[string]any{"text": w, "met": true})
+			}
+		}
 	}
 	if strings.EqualFold(then, "screenshot") && thenTools[name] {
 		res = d.appendShot(ctx, t.Group, a, res)
@@ -301,17 +347,18 @@ func (d *Daemon) findTarget(ctx context.Context, text string, tabID any) (match,
 func init() {
 	localTools = append(localTools,
 		tool{Name: "browser_upload", Group: "browser", Spec: "path:s ref:n? target:s? tabId:n? then:s?", Desc: "Put a file (an absolute path on this computer; several separated by a new line or |) into a web page WITHOUT the operating system's file picker: give the file input's ref, or target (the text of the button or label that opens the picker, for example \"Attach files\"); with neither, the page's file input is used, even a hidden one. Use this instead of clicking the paperclip.", Local: browserUpload},
-		tool{Name: "browser_batch", Group: "browser", Spec: "steps:o stopOnError:b?", Desc: batchDesc("browser"), Local: batchFor("browser")},
-		tool{Name: "computer_batch", Group: "computer", Spec: "steps:o stopOnError:b?", Desc: batchDesc("computer"), Local: batchFor("computer")},
+		tool{Name: "browser_batch", Group: "browser", Spec: "steps:o stopOnError:b? screenshots:s?", Desc: batchDesc("browser"), Local: batchFor("browser")},
+		tool{Name: "computer_batch", Group: "computer", Spec: "steps:o stopOnError:b? screenshots:s?", Desc: batchDesc("computer"), Local: batchFor("computer")},
 	)
 }
 
 func batchDesc(group string) string {
+	extra := " A step may also have: set (a name to keep its result under, used later as $name or $name.field), ifVisible (run only when this text is on the page), retry ({times, delayMs}), onError: \"continue\". Only the last screenshot comes back unless screenshots: \"all\"."
 	ex := `[{"op":"open","url":"https://example.com/form"},{"op":"fill","fields":[{"target":"Subject","value":"Hello"}]},{"op":"upload","path":"/tmp/a.pdf","target":"Attach files"},{"op":"click","target":"Send"},{"op":"screenshot"}]`
 	if group == "computer" {
 		ex = `[{"op":"click","x":100,"y":200},{"op":"key","key":"ctrl+l"},{"op":"type","text":"/tmp/a.pdf"},{"op":"key","key":"Return"},{"op":"wait","seconds":1},{"op":"screenshot","maxWidth":1000}]`
 	}
-	return "Run several steps in one call, in order, and get one answer. steps is a list of objects: op is a tool's name without its " + group + "_ prefix (or a full tool name), the other keys are that tool's arguments. It stops at the first step that fails (stopOnError: false carries on). Screenshots in the steps come back as images. Example: " + ex
+	return "Run several steps in one call, in order, and get one answer." + extra + " steps is a list of objects: op is a tool's name without its " + group + "_ prefix (or a full tool name), the other keys are that tool's arguments. It stops at the first step that fails (stopOnError: false carries on). Screenshots in the steps come back as images. Example: " + ex
 }
 
 func browserUpload(d *Daemon, ctx context.Context, a map[string]any) (any, error) {
@@ -428,6 +475,8 @@ func runBatch(d *Daemon, ctx context.Context, a map[string]any, group string) (a
 		return nil, errors.New("at most 40 steps in one batch")
 	}
 	stop := argBool(a, "stopOnError", true)
+	keepAll := strings.EqualFold(argStr(a, "screenshots"), "all") // by default only the last picture comes back
+	vars := map[string]any{}
 	var results []any
 	var images []any
 	var lastTab any
@@ -452,7 +501,7 @@ func runBatch(d *Daemon, ctx context.Context, a map[string]any, group string) (a
 			}
 		}
 		for k, v := range sm {
-			if k != "op" && k != "tool" && k != "args" {
+			if k != "op" && k != "tool" && k != "args" && k != "set" && k != "ifVisible" && k != "retry" && k != "onError" {
 				args[k] = v
 			}
 		}
@@ -460,11 +509,29 @@ func runBatch(d *Daemon, ctx context.Context, a map[string]any, group string) (a
 			return nil, err
 		}
 		substituteRefs(args, results, lastTab)
+		substituteVars(args, vars)
+		if iv, _ := sm["ifVisible"].(string); iv != "" && group == "browser" { // a step that only runs when this text is on the page
+			var tabID any = args["tabId"]
+			if tabID == nil {
+				tabID = lastTab
+			}
+			if _, err := d.findTarget(ctx, iv, tabID); err != nil {
+				results = append(results, map[string]any{"step": i + 1, "op": name, "ok": true, "skipped": "nothing on the page shows " + iv})
+				continue
+			}
+		}
 		if _, has := args["tabId"]; !has && lastTab != nil && takesTab(name) {
 			args["tabId"] = lastTab // a step works in the tab the steps before it opened or went to
 		}
 		res := d.callTool(ctx, name, args)
+		if rt, ok := sm["retry"].(map[string]any); ok { // try again, with a pause, while it fails
+			for n := int(argNum(rt, "times", 0)); n > 0 && res["isError"] == true && ctx.Err() == nil; n-- {
+				sleep(ctx, time.Duration(argNum(rt, "delayMs", 500))*time.Millisecond)
+				res = d.callTool(ctx, name, args)
+			}
+		}
 		entry := map[string]any{"step": i + 1, "op": name, "ok": res["isError"] != true}
+		cont := stop && !strings.EqualFold(fmt.Sprint(sm["onError"]), "continue")
 		content, _ := res["content"].([]any)
 		for _, c := range content {
 			cm, _ := c.(map[string]any)
@@ -492,6 +559,9 @@ func runBatch(d *Daemon, ctx context.Context, a map[string]any, group string) (a
 				}
 				if entry["result"] == nil { // the first text is the answer; a picture's caption after it is not
 					entry["result"] = v
+					if sv, _ := sm["set"].(string); sv != "" {
+						vars[sv] = v // later steps can use it as $name or $name.field
+					}
 				}
 			case "image":
 				images = append(images, c)
@@ -499,8 +569,18 @@ func runBatch(d *Daemon, ctx context.Context, a map[string]any, group string) (a
 			}
 		}
 		results = append(results, entry)
-		if res["isError"] == true && stop {
+		if res["isError"] == true && cont {
 			break
+		}
+	}
+	if !keepAll && len(images) > 1 {
+		total := len(images)
+		images = images[total-1:] // only the last picture comes back; the steps that took the others say so
+		for _, r := range results {
+			if en, ok := r.(map[string]any); ok && en["image"] != nil && en["image"] != total {
+				delete(en, "image")
+				en["screenshot"] = "taken, not returned (screenshots: \"all\" returns every one)"
+			}
 		}
 	}
 	return batchResult{Text: map[string]any{"steps": results, "stopped": len(results) < len(steps)}, Images: images}, nil
@@ -564,6 +644,26 @@ func takesTab(name string) bool {
 
 // substituteRefs replaces "$last" with the tab the previous steps used and "$N.tabId" with the tab step N reported.
 var reStepRef = regexp.MustCompile(`^\$(\d+)\.(\w+)$`)
+
+// substituteVars replaces "$name" and "$name.field" with what an earlier step stored with set.
+func substituteVars(args map[string]any, vars map[string]any) {
+	for k, v := range args {
+		s, ok := v.(string)
+		if !ok || !strings.HasPrefix(s, "$") {
+			continue
+		}
+		name, field, _ := strings.Cut(s[1:], ".")
+		val, ok := vars[name]
+		if !ok {
+			continue
+		}
+		if field == "" {
+			args[k] = val
+		} else if m, ok := val.(map[string]any); ok && m[field] != nil {
+			args[k] = m[field]
+		}
+	}
+}
 
 func substituteRefs(args map[string]any, results []any, lastTab any) {
 	for k, v := range args {

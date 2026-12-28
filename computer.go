@@ -815,6 +815,33 @@ func computerPickFile(_ *Daemon, ctx context.Context, a map[string]any) (any, er
 	}
 	mac := runtime.GOOS == "darwin"
 	return withDesk(ctx, func(d desktop) (any, error) {
+		note := ""
+		dlgID := ""
+		if w, ok := d.(windower); ok {
+			if ws, err := w.windows(ctx); err == nil {
+				var dlg *winInfo
+				for i := range ws {
+					if ws[i].Role == "dialog" || ws[i].Role == "file chooser" || reChooser.MatchString(ws[i].Title) {
+						if dlg == nil || ws[i].Focused {
+							dlg = &ws[i]
+						}
+					}
+				}
+				if dlg != nil {
+					dlgID = dlg.ID
+				}
+				switch {
+				case dlg == nil:
+					note = "no file dialog was found on screen, so the keys went to the focused window; "
+				case !dlg.Focused: // the keys must reach the dialog, not the page that opened it
+					if err := w.grabFocus(ctx, *dlg); err != nil || !waitFocused(ctx, w, dlg.ID, 900*time.Millisecond) {
+						if err := cycleTo(ctx, d, w, dlg.ID); err != nil {
+							return nil, fmt.Errorf("the file dialog %q is open but could not be given the focus (%v): nothing was typed", dlg.Title, err)
+						}
+					}
+				}
+			}
+		}
 		open, _ := parseKeyCombo("ctrl+l")
 		if mac {
 			open, _ = parseKeyCombo("super+shift+g")
@@ -834,6 +861,44 @@ func computerPickFile(_ *Daemon, ctx context.Context, a map[string]any) (any, er
 			}
 			sleep(ctx, 400*time.Millisecond)
 		}
-		return map[string]any{"picked": p, "note": "if the dialog is still on screen the keys went to another window: click the dialog and call this again"}, nil
+		// a GTK 4 / portal dialog only selects the file when the path is typed and Enter pressed; a second Enter (or its Open / Select button) confirms
+		if w, ok := d.(windower); ok {
+			for try := 0; try < 3; try++ {
+				ws, err := w.windows(ctx)
+				if err != nil || !dialogStillOpen(ws, dlgID) {
+					break
+				}
+				var win *winInfo
+				for i := range ws {
+					if ws[i].ID == dlgID {
+						win = &ws[i]
+					}
+				}
+				if win != nil {
+					for _, btn := range []string{"Open", "Select", "Save"} {
+						if w.invoke(ctx, *win, btn, "") == nil {
+							sleep(ctx, 400*time.Millisecond)
+							goto next
+						}
+					}
+				}
+				if err := pressCombo(ctx, d, enter); err != nil {
+					return nil, err
+				}
+				sleep(ctx, 500*time.Millisecond)
+			next:
+			}
+		}
+		return map[string]any{"picked": p, "note": note + "if the dialog is still on screen, take a screenshot: the path may not have been accepted"}, nil
 	})
+}
+
+// dialogStillOpen says whether the window with this id (the file dialog) is still on the screen.
+func dialogStillOpen(ws []winInfo, id string) bool {
+	for _, w := range ws {
+		if w.ID == id {
+			return id != ""
+		}
+	}
+	return false
 }
