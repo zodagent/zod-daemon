@@ -301,3 +301,23 @@ func TestExtensionGetsAPairingCodeForTheWebApp(t *testing.T) {
 		t.Fatalf("exposed daemon handed a code to the pairing token: %d", c)
 	}
 }
+
+func TestOwnSystemdUnitIsRecognisedFromItsCgroup(t *testing.T) {
+	in := "0::/user.slice/user-1000.slice/user@1000.service/app.slice/zod-daemon.service\n"
+	if !inOwnUnit(in) {
+		t.Fatal("the daemon's own unit must be recognised")
+	}
+	for _, other := range []string{
+		"0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-gnome-terminal-1234.scope\n", // started by hand in a terminal
+		"0::/user.slice/user-1000.slice/user@1000.service/app.slice/not-zod-daemon.service.d/x\n",
+		"0::/user.slice/user-1000.slice/user@1000.service/app.slice/other-zod-daemon.service\n",
+		"",
+	} {
+		if inOwnUnit(other) {
+			t.Fatalf("not the daemon's unit, but recognised: %q", other)
+		}
+	}
+	if exitSupervisedRestart == 0 {
+		t.Fatal("a supervised restart must exit non-zero or Restart=on-failure ignores it")
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -114,6 +115,9 @@ func main() {
 		fmt.Fprintf(os.Stderr, help, Version, dataDir())
 		os.Exit(2)
 	}
+	if errors.Is(err, errSupervisedRestart) {
+		os.Exit(exitSupervisedRestart)
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "zod-daemon:", err)
 		os.Exit(1)
@@ -193,6 +197,10 @@ func serve() error {
 	d.stopConnectors()
 	_ = os.Remove(path("state.json"))
 	if d.restart.Load() {
+		if underOwnSystemdUnit() {
+			lg.Printf("restarting: systemd starts the new copy")
+			return errSupervisedRestart
+		}
 		lg.Printf("starting a new copy")
 		return spawnDetached()
 	}
