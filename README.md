@@ -1,8 +1,35 @@
+<div align="center">
+
 # Zod Daemon
 
-A small background program (one 7 MB binary, no runtime, written in Go) that gives Zod, and any [MCP](https://modelcontextprotocol.io) client, tools on your computer. It serves the **browser tools** through the [Zod Browser extension](https://github.com/zodagent/zod-browser-extension) (tabs, pages, forms, bookmarks, history, downloads, logged in as you), **file and shell tools** for the whole computer, and **scheduled JavaScript routines**. It has a command line, a local control API and an MCP endpoint, and it can start at login.
+**One small program that gives any AI agent tools on your computer: your Chrome, your files, a terminal, the web and scheduled jobs.**<br>
+An open source MCP server in a single Go binary. No runtime to install, no cloud, no account. Self-hosted, with Docker if you want a server.
 
-**Status: early (0.1.0).** Tested on Linux, including against the real Chrome extension. The macOS and Windows builds compile and are published, but nobody has run them yet; see [Not done yet](#not-done-yet).
+[![MIT license](docs/badges/license.svg)](LICENSE)
+[![Version 0.8.2](docs/badges/version.svg)](https://github.com/zodagent/zod-daemon/releases/latest)
+[![Written in Go](docs/badges/go.svg)](go.mod)
+[![Linux, macOS, Windows, Docker](docs/badges/platforms.svg)](#install)
+&nbsp;[⭐ Star on GitHub](https://github.com/zodagent/zod-daemon/stargazers)
+
+### [**⬇ Install**](#install) &nbsp;·&nbsp; [Website](https://www.zodagent.com) &nbsp;·&nbsp; [Docs](https://www.zodagent.com/resources/docs) &nbsp;·&nbsp; [The Chrome extension](https://github.com/zodagent/zod-browser-extension) &nbsp;·&nbsp; [The web app](https://zodagent.github.io/zod-pwa/)
+
+<img src="docs/images/cli-control.webp" alt="A terminal: zod-daemon status shows it running on its port with tools on; pause switches the tools off; resume switches them back on; access shows files and shell are on" width="860">
+
+</div>
+
+The Zod daemon is a background program (one binary of about 8 MB, written in Go, nothing else to install) that gives Zod, and any [MCP](https://modelcontextprotocol.io) client such as **Claude Code, Cursor or Claude Desktop**, **41 tools** on your computer. It serves the **browser tools** through the [Zod Browser extension](https://github.com/zodagent/zod-browser-extension) (tabs, pages, forms, bookmarks, history, downloads, logged in as you), **file and shell tools** for the whole computer, **web search and page reading**, **other MCP servers as connectors**, and **scheduled JavaScript routines**. It has a command line, a local control API and an MCP endpoint, and it can start at login.
+
+**Status: early (0.8.3).** Tested on Linux, including against the real Chrome extension. The macOS and Windows builds compile and are published, but nobody has run them yet; see [Not done yet](#not-done-yet).
+
+## Why it is different
+
+- **One binary, no runtime.** `curl | sh`, and it is installed, checked, started and set to start at login. No Node, no Python, no Docker unless you want it. The routines runtime (Bun) is downloaded once, and only if you use routines.
+- **It is the MCP server and the hub in one.** Agents reach it over stdio (`zod-daemon mcp`) or HTTP (`POST /mcp`); the Zod web app pairs with it once; the Chrome extension joins it by itself. One process, three doors.
+- **Your real Chrome, not a bot browser.** With the extension, an agent uses your logged-in Chrome in a window of its own, without taking your tabs.
+- **Safe by default, switchable by you.** It listens on `127.0.0.1` only. Every call needs an admin token kept in a private file. Files and shell are a switch you control, and `zod-daemon pause` turns every tool off in one command.
+- **It updates itself, and only to what the owner signed.** A new release is installed only if its checksums carry a valid **ed25519 signature** from the owner's key (the public key is built into the program). A bad signature, a changed file or an unsigned release changes nothing.
+- **Other people's MCP servers, through the same door.** Start any stdio MCP server as a connector and its tools appear next to the daemon's own.
+- **Small on purpose.** The Go standard library and one WebSocket library, no CGO, five targets built from one Linux machine.
 
 ## Install
 
@@ -18,9 +45,42 @@ Windows (PowerShell):
 irm https://github.com/zodagent/zod-daemon/releases/latest/download/install.ps1 | iex
 ```
 
-The script downloads the binary for your computer, checks its SHA-256 against `checksums.txt`, installs it (`~/.local/bin`, or `%LOCALAPPDATA%\zod-daemon` on Windows), sets it to start at login and starts it. Then install the [browser extension](https://github.com/zodagent/zod-browser-extension/releases/latest): it finds the daemon by itself within seconds.
+The script downloads the binary for your computer, checks its SHA-256 against `checksums.txt`, installs it (`~/.local/bin`, or `%LOCALAPPDATA%\zod-daemon` on Windows), sets it to start at login and starts it. If the `claude` command is there, it also registers the daemon with Claude Code as the MCP server `zod-browser` (an entry of that name that points somewhere else is replaced; `ZOD_DAEMON_NO_CLAUDE=1` skips this), so a new Claude Code session has the tools with nothing to type. Then install the [browser extension](https://github.com/zodagent/zod-browser-extension/releases/latest): it finds the daemon by itself within seconds.
 
-You can also download a binary from the [releases](https://github.com/zodagent/zod-daemon/releases) page and run `zod-daemon start`.
+You can also download a binary from the [releases](https://github.com/zodagent/zod-daemon/releases) page and run `zod-daemon start`, or [run it in Docker](#run-it-in-docker-servers-and-deployments).
+
+| System | Binary |
+|---|---|
+| Linux | `zod-daemon_linux_amd64`, `zod-daemon_linux_arm64` |
+| macOS | `zod-daemon_darwin_arm64`, `zod-daemon_darwin_amd64` |
+| Windows | `zod-daemon_windows_amd64.exe` |
+| Docker | `ghcr.io/zodagent/zod-daemon` |
+
+## How it fits together
+
+```mermaid
+flowchart LR
+  subgraph agents["Agents and apps"]
+    cc["Claude Code, Cursor,<br/>Claude Desktop, any MCP client"]
+    app["Zod web app<br/>(pairs once)"]
+    cli["zod-daemon CLI"]
+  end
+  cc -- "MCP: stdio (zod-daemon mcp)<br/>or HTTP POST /mcp" --> d
+  app -- "control API, one-time code" --> d
+  cli -- "control API, admin token" --> d
+  d["<b>zod-daemon</b><br/>127.0.0.1:8780-8789"]
+  d -- "WebSocket" --> ext["Zod Browser extension<br/>your own Chrome"]
+  d --> fs["Files and shell<br/>(a switch)"]
+  d --> web["web_search, web_fetch"]
+  d --> conn["Connectors<br/>other MCP servers"]
+  d --> routines["Routines<br/>JavaScript on a schedule (Bun)"]
+```
+
+| Part | What it is | Repository |
+|---|---|---|
+| **The daemon** | this program: MCP server, hub, files, terminal, routines | this repository (MIT) |
+| **The Chrome extension** | the agent's hands in your own Chrome | [zod-browser-extension](https://github.com/zodagent/zod-browser-extension) (MIT) |
+| **The web app** | the chat and everything you see | [zod-pwa](https://github.com/zodagent/zod-pwa) |
 
 ## Control it
 
@@ -38,11 +98,26 @@ zod-daemon origin add|remove|list     which web pages may call the control API
 zod-daemon token                      the admin token, for scripts and MCP clients
 zod-daemon runtime install|use|status|remove   the JavaScript runtime (Bun) for routines
 zod-daemon task add|list|run|logs|enable|disable|remove   routines on a schedule
-zod-daemon access [files|shell on|off]  the file and shell tools: show or switch
+zod-daemon access [files|shell|pairing on|off]  the file and shell tools, and self-pairing: show or switch
 zod-daemon tools                      the tools it offers
 zod-daemon status --check             exits 1 when it is not running (container health checks)
 zod-daemon mcp                        MCP over stdio (starts the daemon if needed)
 ```
+
+The daemon keeps its files (admin token, state, log, config, routines) in its own folder: `~/.config/zod-daemon` on Linux, `~/Library/Application Support/zod-daemon` on macOS, `%AppData%\zod-daemon` on Windows. `ZOD_DAEMON_DIR` changes it.
+
+## The tools
+
+41 tools, in four groups. `zod-daemon tools` prints the list with their descriptions.
+
+| Group | Tools | Notes |
+|---|---|---|
+| **Browser (26)** | `browser_status`, `browser_tabs`, `browser_open`, `browser_navigate`, `browser_snapshot`, `browser_find`, `browser_wait_for`, `browser_wait`, `browser_hover`, `browser_click`, `browser_type`, `browser_fill`, `browser_select`, `browser_press`, `browser_scroll`, `browser_eval`, `browser_activate`, `browser_screenshot`, `browser_close_tab`, `browser_tab_actions`, `browser_windows`, `browser_tab_groups`, `browser_bookmarks`, `browser_history`, `browser_downloads`, `browser_recently_closed` | Through the [Chrome extension](https://github.com/zodagent/zod-browser-extension), in your own logged-in Chrome |
+| **Files (7)** | `fs_list`, `fs_stat`, `fs_read`, `fs_write`, `fs_mkdir`, `fs_move`, `fs_delete` | [Files and terminal](#files-and-terminal) |
+| **Shell (6)** | `shell_run`, `shell_start`, `shell_read`, `shell_write`, `shell_stop`, `shell_list` | [Files and terminal](#files-and-terminal) |
+| **Web (2)** | `web_fetch`, `web_search` | [Web tools](#web-tools) |
+
+Plus whatever **connectors** you start, named `<id>__<tool>`.
 
 ## Use it from an MCP client
 
@@ -52,7 +127,11 @@ Over stdio (Claude Code, Cursor, Claude Desktop):
 claude mcp add --scope user zod-daemon -- zod-daemon mcp
 ```
 
+Any other client: a stdio server with the command `zod-daemon` and the argument `mcp`. Use the full path from `which zod-daemon` if the client does not see your `PATH`.
+
 Over HTTP: `POST http://127.0.0.1:<port>/mcp` with `Authorization: Bearer <zod-daemon token>` and one JSON-RPC message per request. The port is in `zod-daemon status`.
+
+<p align="center"><img src="docs/images/cli-mcp.webp" alt="A curl call to the daemon's /mcp endpoint running shell_run, and its JSON answer; below it, the first lines of zod-daemon tools" width="860"><br><sub>A real call over HTTP: <code>shell_run</code> through <code>/mcp</code>, then the first lines of <code>zod-daemon tools</code>.</sub></p>
 
 ## The Zod web app
 
@@ -112,6 +191,10 @@ zod-daemon access files on
 
 `zod-daemon pause` switches every tool off, these included. Every call also needs the admin token.
 
+## Web tools
+
+`web_fetch {url, maxChars}` reads a page as plain text and `web_search {query, limit}` looks something up (DuckDuckGo's plain page, no key). Both refuse addresses on this computer or its network, checked when the connection is made.
+
 ## Routines: JavaScript tasks on a schedule
 
 The daemon can run your own JavaScript on a schedule, even when no browser or app is open, with the daemon's tools at hand. It runs them with [Bun](https://bun.sh), which it downloads once (checked against the SHA-256 list Bun publishes with the release):
@@ -122,9 +205,25 @@ zod-daemon task add tabs ./tabs.js --every 30m               # or: --daily 09:30
 zod-daemon task run tabs                                     # run it now and see the output
 zod-daemon task list | logs <name> | enable <name> | disable <name> | remove <name>
 ```
-## Web tools
 
-`web_fetch {url, maxChars}` reads a page as plain text and `web_search {query, limit}` looks something up (DuckDuckGo's plain page, no key). Both refuse addresses on this computer or its network, checked when the connection is made.
+A routine is a `.js`, `.mjs` or `.ts` file. The helper `zod-daemon` is importable by name, and calls the same tools an MCP client has:
+
+```js
+import { tool, tools, log } from 'zod-daemon'
+const list = await tools()
+log('the daemon offers', list.length, 'tools')
+const r = await tool('shell_run', { command: 'uname -sm' })
+log('this computer:', r.stdout.trim())
+```
+
+<p align="center"><img src="docs/images/cli-routine.webp" alt="A terminal: zod-daemon runtime use, task add hello every 30m, task run hello printing 'the daemon offers 41 tools' and the computer's kernel, and task list" width="860"><br><sub>That routine, run for real: added, run by hand (14 ms), and scheduled.</sub></p>
+
+- Each routine runs in its own process, in its own folder (`tasks/<name>`), with `ZOD_DAEMON_URL`, `ZOD_DAEMON_TOKEN` and `ZOD_TASK` set. It is stopped at its timeout (default 5 minutes), with everything it started.
+- A task that is already running is not started twice, and at most 4 run at once.
+- While the daemon is **paused** no routine starts; due routines run when you resume. A routine missed because the daemon was off runs once when it is back.
+- Output is kept in `tasks/<name>/last.log` (up to 1 MB) and the history in `runs.jsonl`.
+- `zod-daemon runtime use /path/to/bun` uses a Bun you already have; `ZOD_DAEMON_BUN` does the same from the environment.
+- A routine can call every tool the daemon has, so only add routines you trust; they run as you.
 
 ## Connectors: other MCP servers, through this daemon
 
@@ -136,21 +235,20 @@ POST /api/daemon/connectors/connect   {"id":"memory"}   or {"id":"mine","command
 POST /api/daemon/connectors/disconnect | remove   {"id":"memory"}
 ```
 
+## The control API
 
-A routine is a `.js`, `.mjs` or `.ts` file. The helper `zod-daemon` is importable by name, and calls the same tools an MCP client has:
+Everything the command line does goes through a local HTTP API on the daemon's port. All of it needs the admin token (or, for a paired web page, the access it earned with its one-time code).
 
-```js
-import { tool, tools, log } from 'zod-daemon'
-const tabs = await tool('browser_tabs')
-log('open tabs:', tabs.length)
-```
-
-- Each routine runs in its own process, in its own folder (`tasks/<name>`), with `ZOD_DAEMON_URL`, `ZOD_DAEMON_TOKEN` and `ZOD_TASK` set. It is stopped at its timeout (default 5 minutes), with everything it started.
-- A task that is already running is not started twice, and at most 4 run at once.
-- While the daemon is **paused** no routine starts; due routines run when you resume. A routine missed because the daemon was off runs once when it is back.
-- Output is kept in `tasks/<name>/last.log` (up to 1 MB) and the history in `runs.jsonl`.
-- `zod-daemon runtime use /path/to/bun` uses a Bun you already have; `ZOD_DAEMON_BUN` does the same from the environment.
-- A routine can call every tool the daemon has, so only add routines you trust; they run as you.
+| Endpoint | What |
+|---|---|
+| `/mcp` | MCP over HTTP, one JSON-RPC message per request |
+| `/api/daemon/status` | the same as `zod-daemon status --json` |
+| `/api/daemon/pause`, `/resume`, `/restart`, `/quit` | control the daemon |
+| `/api/daemon/update` | check for, and install, a signed update |
+| `/api/daemon/pair-code` | a one-time code for a web page |
+| `/api/daemon/tasks`, `/tasks/save`, `/tasks/set`, `/tasks/remove`, `/tasks/run`, `/tasks/log` | routines |
+| `/api/daemon/connectors`, `/connectors/connect`, `/connectors/disconnect`, `/connectors/remove` | connectors |
+| `/api/browser/hello`, `/api/browser`, `/zod-browser` (WebSocket) | how the Chrome extension finds and joins the daemon ([protocol](https://github.com/zodagent/zod-browser-extension/blob/main/PROTOCOL.md)) |
 
 ## Run it in Docker (servers and deployments)
 
@@ -162,9 +260,23 @@ docker exec zod-daemon zod-daemon status            # the CLI works inside the c
 
 - The container listens on `0.0.0.0:8785` and the compose file publishes it on the host's loopback only. To reach it from other computers, put a TLS reverse proxy (Caddy or nginx) in front. Never publish the port to the internet without TLS.
 - On a network the daemon is stricter: the extension's pairing token is **not** handed out, and every request needs the admin token (`ZOD_DAEMON_TOKEN`, or `docker exec zod-daemon zod-daemon token`).
-- To connect your Chrome to a daemon in a container or on a server, open the Zod Browser extension's popup, **Advanced**, and set the address (for example `https://daemon.example.com`) and the admin token.
+- To connect your Chrome to a daemon in a container or on a server, open the Zod Browser extension's popup, **Settings**, **Connection**, **Set address by hand**, and enter the address (for example `https://daemon.example.com`) and the admin token.
 - State (token file, config, log) is in the `/data` volume. Settings by environment: `ZOD_DAEMON_HOST`, `ZOD_DAEMON_PORT`, `ZOD_DAEMON_TOKEN`, `ZOD_DAEMON_DIR`.
 - A container has no Chrome, so today the browser tools only work through a remote extension connection like the one above. In the container run `docker exec zod-daemon zod-daemon runtime install` once to enable routines (the volume keeps it). Files and shell are off in a container unless you set `ZOD_DAEMON_FILES=1` / `ZOD_DAEMON_SHELL=1`.
+
+## Configuration
+
+| Environment | What it does |
+|---|---|
+| `ZOD_DAEMON_DIR` | the daemon's folder (token, state, log, config, routines, models) |
+| `ZOD_DAEMON_PORT` | the port to listen on (default: the first free one of 8780 to 8789) |
+| `ZOD_DAEMON_HOST` | the address to listen on (default `127.0.0.1`; a container sets `0.0.0.0`) |
+| `ZOD_DAEMON_TOKEN` | the admin token (32 or more characters); needed beyond localhost |
+| `ZOD_DAEMON_FILES`, `ZOD_DAEMON_SHELL`, `ZOD_DAEMON_PAIRING` | `1` or `0`: the file tools, the shell tools, the extension's self-pairing (wins over the file) |
+| `ZOD_DAEMON_AUTOUPDATE` | `1` or `0`: self-update (wins over the setting) |
+| `ZOD_DAEMON_BUN` | the Bun to run routines with |
+| `ZOD_DAEMON_NO_EXTENSION` | `1`: the installers do not install the extension |
+| `ZOD_DAEMON_NO_CLAUDE` | `1`: the installers do not register the daemon with Claude Code |
 
 ## How it is safe
 
@@ -174,13 +286,47 @@ docker exec zod-daemon zod-daemon status            # the CLI works inside the c
 - The extension pairs with a token that changes every run and only hands out to the extension.
 - The connected extension may ask the daemon for a one-time pairing code for the web app (`POST /api/browser/pair-code`), so the app in the extension's side panel pairs with nothing typed. It must come from `chrome-extension://<the id the connected extension said in its hello>` and hold the pairing token; a web page can never send that origin, and on a network the admin token is needed. On a computer other people also log in to, switch it off: `zod-daemon access pairing off` (`zod-daemon pair` still works).
 - `pause` stops every tool call and tells the extension to stand down; `stop` ends the process.
+- Updates are installed only when signed (ed25519), and never while a routine or background command runs.
+- `web_fetch` and `web_search` refuse addresses on this computer or its network, checked when the connection is made.
+
+What it does not do: it does not stop an agent you connected from doing what you allowed it to do. With files and shell **on**, an agent can change or delete anything you can. Keep your MCP client's approvals on, switch what you do not need off (`zod-daemon access shell off`), and pause when you are not using it.
+
+## FAQ
+
+**Is this an MCP server for Claude Code and Cursor?** Yes. `claude mcp add --scope user zod-daemon -- zod-daemon mcp`, and any other MCP client takes a stdio server with the command `zod-daemon` and the argument `mcp`. It also answers MCP over HTTP at `/mcp`.
+
+**Can an agent use my own Chrome, with my logins?** Yes, with the [Zod Browser extension](https://github.com/zodagent/zod-browser-extension). The agent works in a window of its own and never takes your tabs.
+
+**Do I need Docker, Node or Python?** No. The daemon is one binary. Routines need Bun, which the daemon downloads once if you use them; connectors that run through `npx` need Node.
+
+**Is it safe to give an agent a shell?** It is a switch, and on by default only on a daemon that listens on this computer alone. Turn it off with `zod-daemon access shell off`, and pause everything with `zod-daemon pause`. See [How it is safe](#how-it-is-safe).
+
+**How is this different from the filesystem and shell MCP servers?** It is those, plus your real browser, web search, scheduled routines and other MCP servers behind one authenticated door, in one binary that updates itself from signed releases.
+
+**Does it work on a server or in Docker?** Yes: files and shell are off by default there, and every request needs the admin token. There is no Chrome in a container, so browser tools work only through a remote extension connection.
+
+**Where are my files and keys?** In the daemon's folder (see [Control it](#control-it)): the token in a private file, the config, the log, your routines. The daemon sends nothing anywhere except what a tool you call fetches, its update check on GitHub, and Bun's download.
 
 ## Build from source
 
 ```bash
-./build.sh 0.1.0     # Go only; builds all five systems from Linux into dist/
+./build.sh 0.8.3     # Go only; builds all five systems from Linux into dist/
 go test ./...
 ```
+
+`build.sh` runs `go vet` and the tests, builds Linux (amd64, arm64), macOS (arm64, amd64) and Windows (amd64) with `CGO_ENABLED=0`, writes `checksums.txt`, and signs it with your ed25519 key (`ZOD_DAEMON_UNSIGNED=1` builds without one; such a build cannot be installed by self-update).
+
+| Path | What |
+|---|---|
+| `main.go`, `config.go` | the command line, the daemon's folder and settings |
+| `server.go`, `mcp.go` | the HTTP server, the control API, the extension's socket, MCP over HTTP and stdio |
+| `tools.go`, `fstools.go`, `shelltools.go`, `webtools.go` | the tools |
+| `connectors.go` | other MCP servers as connectors |
+| `tasks.go`, `tasks_api.go`, `schedule.go`, `runtime.go`, `sdk/` | routines, their schedule, the Bun runtime, the helper routines import |
+| `selfupdate.go`, `release.go`, `cli_update.go`, `tools/sign` | signed self-update and the signing tool |
+| `extension.go` | downloading and keeping the Chrome extension current |
+| `autostart.go`, `detach_*.go`, `procgroup_*.go` | start at login, run in the background, stop a process and everything it started |
+| `install.sh`, `install.ps1`, `Dockerfile`, `docker-compose.yml` | the installers and the container |
 
 ## Not done yet
 
@@ -189,6 +335,14 @@ go test ./...
 - **macOS and Windows:** built, not run. Autostart uses a LaunchAgent (macOS) and the per-user Run key (Windows) in each system's documented format, untested. The binaries are unsigned: expect a Gatekeeper or SmartScreen warning.
 - **Signed installers.** The install scripts check `checksums.txt` from the same release (a bad download), not the signature (the daemon's own updates do). Whoever holds the signing key can publish updates every daemon will accept.
 
+## Contribute
+
+MIT licensed. Issues and pull requests are welcome, and the best pull request **removes** something. Run `go vet ./... && go test ./...` first. The daemon has one dependency (a WebSocket library), so a new one needs a very good reason.
+
+If the daemon is useful to you, a ⭐ helps other people find it.
+
+[![Star History Chart](https://api.star-history.com/svg?repos=zodagent/zod-daemon&type=Date)](https://star-history.com/#zodagent/zod-daemon&Date)
+
 ## License
 
-MIT.
+MIT. See [LICENSE](LICENSE).
