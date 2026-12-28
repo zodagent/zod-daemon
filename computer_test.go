@@ -10,6 +10,7 @@ import (
 	"image/color"
 	"image/jpeg"
 	"image/png"
+	"os"
 	"reflect"
 	"strings"
 	"sync"
@@ -520,5 +521,40 @@ func TestComputerGroupSwitchesTools(t *testing.T) {
 	t.Setenv("ZOD_DAEMON_COMPUTER", "1")
 	if _, e := call(t, d, "computer_click", map[string]any{"x": 1.0, "y": 1.0}); e != "" {
 		t.Fatal(e)
+	}
+}
+
+func TestPickFileAndHints(t *testing.T) {
+	d, f := withFake(t)
+	p := t.TempDir() + "/a.txt"
+	if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, e := call(t, d, "computer_pick_file", map[string]any{"path": p}); e != "" {
+		t.Fatal(e)
+	}
+	got := f.take()
+	if len(got) < 6 || got[0] != "key ctrl true" || got[1] != "key l true" || !strings.HasPrefix(got[4], "type ") || !strings.Contains(got[4], "a.txt") || got[len(got)-1] != "key enter false" {
+		t.Fatalf("%v", got)
+	}
+	if _, e := call(t, d, "computer_pick_file", map[string]any{"path": p + ".missing"}); !strings.Contains(e, "not a file") {
+		t.Fatalf("a missing file is refused before any key: %s", e)
+	}
+	if _, e := call(t, d, "computer_pick_file", map[string]any{"path": p + ".new", "save": true}); e != "" {
+		t.Fatalf("a save dialog takes a new name: %s", e)
+	}
+	// a failing browser tool ends with the way round it
+	res := map[string]any{"isError": true, "content": []any{map[string]any{"type": "text", "text": `{"error": "no element 9: read the page again"}`}}}
+	addFallbackHint(res)
+	if txt := res["content"].([]any)[0].(map[string]any)["text"].(string); !strings.Contains(txt, "target") {
+		t.Fatalf("%s", txt)
+	}
+	res = map[string]any{"isError": true, "content": []any{map[string]any{"type": "text", "text": `{"error": "something odd"}`}}}
+	addFallbackHint(res)
+	if txt := res["content"].([]any)[0].(map[string]any)["text"].(string); !strings.Contains(txt, "computer_screenshot") {
+		t.Fatalf("%s", txt)
+	}
+	if !strings.Contains(d.instructions(), "NEVER tell the person") {
+		t.Fatal("the instructions say not to give up")
 	}
 }

@@ -82,9 +82,9 @@ func (d *Daemon) handleRPC(ctx context.Context, m rpcRequest) map[string]any {
 
 // instructions is what a client tells its model about this server: the browser first, and the computer tools as the way out of its limits.
 func (d *Daemon) instructions() string {
-	s := "Controls the Chrome you are logged in to, through the Zod Browser extension. Call browser_snapshot before acting."
+	s := "Controls the Chrome you are logged in to, through the Zod Browser extension. Call browser_snapshot before acting. Prefer browser_batch (many steps in one call), target (the text on an element) over refs, and browser_upload for files."
 	if d.groupOn("computer") {
-		s += " When the browser tools cannot do something (a native file picker or other operating-system dialog, a drag, a right-click menu, another app, anything outside the page), use the computer_* tools: computer_screenshot shows the whole screen, then computer_move, computer_click, computer_drag, computer_mouse, computer_scroll, computer_type and computer_key work the real mouse and keyboard in the screen's own pixels. Look again with computer_screenshot after each step. Keys and typing go to the window that has the focus: click the target window first and check with a screenshot. In a GNOME or GTK file picker press ctrl+l, type the full path and press Return. Use these tools instead of starting ydotool or xdotool yourself. Never approve an operating-system permission prompt on the person's behalf."
+		s += " NEVER tell the person that something cannot be done because a browser tool failed: the computer_* tools are the person's own mouse, keyboard and screen, so anything they can do by hand you can do. When a browser tool cannot do it (a native file picker or other operating-system dialog, a drag, a right-click menu, a chrome:// page, a page that blocks scripts, another app, anything outside the page), switch to computer_screenshot (it shows the whole screen), then computer_click / computer_drag / computer_scroll / computer_type / computer_key / computer_mouse, in the screen's pixels (or pass space: \"shot\" to use the picture's own pixels), and look again after each step (then: \"screenshot\" does it in the same call; computer_batch runs many steps). For a native file dialog that is open, computer_pick_file types the path and confirms. To bring a Chrome window to the front use browser_windows (op focus), then click inside it. Keys and typing go to the window that has the focus: click the target window first and check with a screenshot. Do not stop to ask the person unless an operating-system permission prompt, a password or a payment needs them; those only the person approves. Use these tools instead of starting ydotool or xdotool yourself."
 	}
 	if d.groupOn("shell") {
 		s += " shell_* runs commands and fs_* reads and writes files on this computer."
@@ -133,6 +133,9 @@ func (d *Daemon) callToolCore(ctx context.Context, name string, args map[string]
 			out["chrome"] = map[string]any{"name": c.name, "version": c.ver}
 		} else {
 			out["hint"] = notConnected
+			if d.groupOn("computer") {
+				out["hint"] = notConnected + " Meanwhile the screen is reachable: computer_screenshot, computer_click, computer_type and computer_key drive Chrome like a person would."
+			}
 		}
 		return textOut(out, false)
 	}

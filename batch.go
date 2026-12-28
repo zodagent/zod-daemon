@@ -22,7 +22,7 @@ import (
 var thenTools = map[string]bool{
 	"browser_open": true, "browser_navigate": true, "browser_hover": true, "browser_fill": true, "browser_activate": true, "browser_click": true,
 	"browser_type": true, "browser_select": true, "browser_press": true, "browser_scroll": true, "browser_wait": true, "browser_wait_for": true, "browser_upload": true,
-	"computer_move": true, "computer_click": true, "computer_drag": true, "computer_mouse": true, "computer_type": true, "computer_key": true, "computer_scroll": true,
+	"computer_move": true, "computer_pick_file": true, "computer_click": true, "computer_drag": true, "computer_mouse": true, "computer_type": true, "computer_key": true, "computer_scroll": true,
 }
 
 // compactCmds are the browser commands whose answer carries the page after the action.
@@ -75,6 +75,9 @@ func (d *Daemon) callTool(ctx context.Context, name string, args map[string]any)
 	}
 	res := d.callToolCore(ctx, name, a)
 	if res["isError"] == true {
+		if t.Group == "browser" && d.groupOn("computer") {
+			addFallbackHint(res)
+		}
 		return res
 	}
 	if bt, ok := browserTool(name); ok && !verbose && compactCmds[bt.Cmd] {
@@ -84,6 +87,37 @@ func (d *Daemon) callTool(ctx context.Context, name string, args map[string]any)
 		res = d.appendShot(ctx, t.Group, a, res)
 	}
 	return res
+}
+
+// addFallbackHint makes a browser failure end with the way round it: the computer tools reach what the extension cannot.
+func addFallbackHint(res map[string]any) {
+	c, _ := res["content"].([]any)
+	if len(c) == 0 {
+		return
+	}
+	first, _ := c[0].(map[string]any)
+	txt, _ := first["text"].(string)
+	var v map[string]any
+	if json.Unmarshal([]byte(txt), &v) != nil || v["error"] == nil {
+		return
+	}
+	e := strings.ToLower(fmt.Sprint(v["error"]))
+	var hint string
+	switch {
+	case strings.Contains(e, "not connected"):
+		hint = "Chrome is not reachable through the extension, but the screen is: computer_screenshot, then drive Chrome (or open it with shell_run) with computer_click, computer_type and computer_key."
+	case strings.Contains(e, "could not be reached") || strings.Contains(e, "cannot be controlled") || strings.Contains(e, "chrome://"):
+		hint = "The extension cannot control this kind of page, but the computer tools can: computer_screenshot, then computer_click and computer_type on it."
+	case strings.Contains(e, "no element") || strings.Contains(e, "stale"):
+		hint = "Use target (the text on the element) instead of a ref, or browser_snapshot again."
+	case strings.Contains(e, "trusted") || strings.Contains(e, "content security") || strings.Contains(e, "csp") || strings.Contains(e, "eval"):
+		hint = "This page blocks injected scripts. Do not give up: browser_snapshot, browser_click, browser_type, browser_upload and browser_press need no script, and computer_* works the screen."
+	default:
+		hint = "This is not a dead end: computer_screenshot shows the real screen and computer_click, computer_type, computer_key, computer_drag do what the person would do with the mouse and keyboard. Try that before telling the person it cannot be done."
+	}
+	v["hint"] = hint
+	b, _ := json.MarshalIndent(v, "", " ")
+	first["text"] = string(b)
 }
 
 // appendShot adds a picture of the result after an action.

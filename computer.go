@@ -11,6 +11,8 @@ import (
 	"image/jpeg"
 	"image/png"
 	"math"
+	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -79,6 +81,7 @@ func init() {
 		tool{Name: "computer_drag", Group: "computer", Spec: "fromX:n fromY:n toX:n toY:n button:s? modifiers:s? space:s?", Desc: "Press the mouse at one point, move to another and let go: drag and drop, selecting text, moving a window or a slider.", Local: computerDrag},
 		tool{Name: "computer_type", Group: "computer", Spec: "text:s delayMs:n?", Desc: "Type text with the keyboard into whatever has the focus (a new line is Enter). Click the field first. delayMs is the pause between keys (default 8). For a key combination or a special key use computer_key.", Local: computerType},
 		tool{Name: "computer_key", Group: "computer", Spec: "key:s repeat:n?", Desc: "Press a key or a combination: \"Return\", \"Escape\", \"ctrl+l\", \"alt+Tab\", \"ctrl+shift+t\", \"super\", \"F5\", \"Page_Down\", \"ctrl+a\". Several presses in a row can be separated by spaces (\"Tab Tab Return\"). repeat presses it that many times.", Local: computerKey},
+		tool{Name: "computer_pick_file", Group: "computer", Spec: "path:s save:b? then:s?", Desc: "Finish a native file dialog that is open on screen (the one a paperclip, Upload or Save button opened): types the full path of the file and confirms. On Linux and macOS, in one call. Prefer browser_upload when the page has a file input; use this when a real dialog is already showing. save: true for a Save dialog (the file need not exist yet). Ends with a screenshot.", Local: computerPickFile},
 		tool{Name: "computer_mouse", Group: "computer", Spec: "action:s button:s? x:n? y:n? space:s?", Desc: "Press or release a mouse button on its own (action down or up; button left, right or middle; x, y first moves the pointer there). For gestures computer_drag cannot do: hold, move with computer_move, look with computer_screenshot, then release. Always release what you pressed.", Local: computerMouse},
 		tool{Name: "computer_wait", Group: "computer", Spec: "seconds:n", Desc: "Wait up to 10 seconds (a dialog opening, a page loading), then look with computer_screenshot.", Local: computerWait},
 		tool{Name: "computer_scroll", Group: "computer", Spec: "x:n? y:n? direction:s amount:n? space:s?", Desc: "Turn the mouse wheel at x, y (or where the pointer is): direction up, down, left or right; amount in wheel steps (default 3).", Local: computerScroll},
@@ -699,4 +702,41 @@ func flatten(img image.Image) image.Image {
 		}
 	}
 	return out
+}
+
+// computerPickFile drives a GTK, Qt or macOS file dialog that is already open: the location bar takes a typed path.
+func computerPickFile(_ *Daemon, ctx context.Context, a map[string]any) (any, error) {
+	p, err := expand(argStr(a, "path"))
+	if err != nil {
+		return nil, err
+	}
+	save := argBool(a, "save", false)
+	if !save {
+		if fi, err := os.Stat(p); err != nil || fi.IsDir() {
+			return nil, fmt.Errorf("%s is not a file on this computer", p)
+		}
+	}
+	mac := runtime.GOOS == "darwin"
+	return withDesk(ctx, func(d desktop) (any, error) {
+		open, _ := parseKeyCombo("ctrl+l")
+		if mac {
+			open, _ = parseKeyCombo("super+shift+g")
+		}
+		if err := pressCombo(ctx, d, open); err != nil {
+			return nil, err
+		}
+		sleep(ctx, 400*time.Millisecond) // the location field takes a moment to appear
+		if _, err := d.typeText(withTypeDelay(ctx, 6), p); err != nil {
+			return nil, err
+		}
+		sleep(ctx, 300*time.Millisecond)
+		enter, _ := parseKeyCombo("Return")
+		for i := 0; i < map[bool]int{true: 2, false: 1}[mac]; i++ {
+			if err := pressCombo(ctx, d, enter); err != nil {
+				return nil, err
+			}
+			sleep(ctx, 400*time.Millisecond)
+		}
+		return map[string]any{"picked": p, "note": "if the dialog is still on screen the keys went to another window: click the dialog and call this again"}, nil
+	})
 }
