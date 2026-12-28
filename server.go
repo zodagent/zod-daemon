@@ -23,6 +23,7 @@ type extClient struct {
 	conn  *websocket.Conn
 	name  string
 	ver   string
+	ext   string // the extension's own id (chrome.runtime.id), from its hello: the origin it may call from is chrome-extension://<ext>
 	hello bool
 }
 
@@ -85,6 +86,7 @@ func (d *Daemon) handler() http.Handler {
 		writeJSON(w, 200, map[string]any{"ok": true, "token": d.extToken, "enabled": !d.paused.Load(), "bridge": true})
 	}))
 	mux.HandleFunc("/api/pair", d.guard(false, d.pair))
+	mux.HandleFunc("/api/browser/pair-code", d.guard(false, d.extPairCode))
 	mux.HandleFunc("/api/daemon/status", d.guard(true, func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, d.status()) }))
 	mux.HandleFunc("/api/daemon/pause", d.guard(true, d.post(func() any { d.paused.Store(true); d.logf("tools paused"); return d.status() })))
 	mux.HandleFunc("/api/daemon/resume", d.guard(true, d.post(func() any { d.paused.Store(false); d.logf("tools resumed"); return d.status() })))
@@ -132,7 +134,7 @@ func (d *Daemon) status() map[string]any {
 	}
 	return map[string]any{
 		"ok": true, "app": "zod-daemon", "version": Version, "port": d.port, "paused": d.paused.Load(),
-		"uptimeSeconds": int(time.Since(d.started).Seconds()), "extension": ext, "tools": len(allTools()), "tasks": len(loadTasks()), "access": map[string]any{"browser": true, "files": d.groupOn("files"), "shell": d.groupOn("shell")},
+		"uptimeSeconds": int(time.Since(d.started).Seconds()), "extension": ext, "tools": len(allTools()), "tasks": len(loadTasks()), "access": map[string]any{"browser": true, "files": d.groupOn("files"), "shell": d.groupOn("shell"), "pairing": d.groupOn("pairing")},
 		"autoUpdate": autoUpdateOn(d.exposed), "extensionVersion": extVersion(),
 	}
 }
@@ -222,6 +224,46 @@ func (d *Daemon) pair(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "token": d.admin})
 }
 
+// extPairCode gives the connected Chrome extension a one-time pairing code for the web app, so the app in the extension's side panel pairs by itself and
+// the person types nothing (the same code `zod-daemon pair` prints, worked in by the extension instead of by hand). Only the extension may ask:
+//   - the origin must be chrome-extension://<id> and <id> must be the extension that is connected right now (its hello said so): a web page can never send
+//     that origin, and guard has already refused every page that is not allowed;
+//   - it must hold the pairing token it was given (or the admin token), as for its socket;
+//   - on a network the token is not handed out, so this needs the admin token there too.
+func (d *Daemon) extPairCode(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, 405, map[string]any{"ok": false, "error": "use POST"})
+		return
+	}
+	if d.exposed && !d.isAdmin(r) {
+		writeJSON(w, 401, map[string]any{"ok": false, "error": "this daemon is on a network: use its admin token"})
+		return
+	}
+	if !d.groupOn("pairing") {
+		writeJSON(w, 403, map[string]any{"ok": false, "error": "pairing by the extension is switched off (zod-daemon access pairing on)"})
+		return
+	}
+	id := strings.TrimPrefix(r.Header.Get("Origin"), "chrome-extension://")
+	if id == "" || id == r.Header.Get("Origin") {
+		writeJSON(w, 403, map[string]any{"ok": false, "error": "only the Zod Browser extension may ask for this"})
+		return
+	}
+	given := []byte(strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")))
+	if subtle.ConstantTimeCompare(given, []byte(d.extToken)) != 1 && !d.isAdmin(r) {
+		writeJSON(w, 401, map[string]any{"ok": false, "error": "missing or wrong pairing token"})
+		return
+	}
+	d.mu.Lock()
+	connected := d.current != nil && d.current.hello && d.current.ext == id
+	d.mu.Unlock()
+	if !connected {
+		writeJSON(w, 403, map[string]any{"ok": false, "error": "that extension is not the one connected to this daemon"})
+		return
+	}
+	d.logf("the extension asked for a pairing code for the web app")
+	writeJSON(w, 200, map[string]any{"ok": true, "code": d.newPairCode(), "seconds": 300, "daemon": d.port})
+}
+
 // ── the extension link ───────────────────────────────────────────────────────────
 
 func (d *Daemon) wsExtension(w http.ResponseWriter, r *http.Request) {
@@ -273,6 +315,10 @@ func (d *Daemon) wsExtension(w http.ResponseWriter, r *http.Request) {
 		case m.Type == "hello":
 			d.mu.Lock()
 			c.name, c.ver, c.hello = trunc(orStr(m.Name, "Chrome"), 40), m.Version, true
+			var extID string
+			if json.Unmarshal(m.ID, &extID) == nil {
+				c.ext = trunc(extID, 64)
+			}
 			d.current = c
 			d.mu.Unlock()
 			_ = conn.Write(ctx, websocket.MessageText, welcomeMessage())

@@ -172,6 +172,7 @@ docker exec zod-daemon zod-daemon status            # the CLI works inside the c
 - The control API and `/mcp` need the admin token (a 0600 file in the daemon's folder, never served over HTTP).
 - A web page may call it only if you allowed its address (`zod-daemon origin add https://...`) and then paired it with a one-time code. Any other page gets 403, even with the token.
 - The extension pairs with a token that changes every run and only hands out to the extension.
+- The connected extension may ask the daemon for a one-time pairing code for the web app (`POST /api/browser/pair-code`), so the app in the extension's side panel pairs with nothing typed. It must come from `chrome-extension://<the id the connected extension said in its hello>` and hold the pairing token; a web page can never send that origin, and on a network the admin token is needed. On a computer other people also log in to, switch it off: `zod-daemon access pairing off` (`zod-daemon pair` still works).
 - `pause` stops every tool call and tells the extension to stand down; `stop` ends the process.
 
 ## Build from source

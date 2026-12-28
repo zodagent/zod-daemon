@@ -73,6 +73,9 @@ type Config struct {
 	Shell *bool `json:"shell,omitempty"`
 	// AutoUpdate switches the daemon (and the extension it manages) updating itself. Unset: on for a daemon on this computer only.
 	AutoUpdate *bool `json:"autoUpdate,omitempty"`
+	// Pairing lets the connected Chrome extension ask for a pairing code for the web app by itself (the app in the extension's side panel then pairs with
+	// nothing typed). Unset: on for a daemon on this computer only. Off it, `zod-daemon pair` and `zod-daemon open` are the only ways to pair.
+	Pairing *bool `json:"pairing,omitempty"`
 }
 
 // listenHost: ZOD_DAEMON_HOST, else the config file, else this computer only.

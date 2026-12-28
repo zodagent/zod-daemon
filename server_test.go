@@ -247,3 +247,57 @@ func TestListenSettingsAndToken(t *testing.T) {
 		t.Fatalf("a long token must be used as given: %v %q", err, tok)
 	}
 }
+
+func TestExtensionGetsAPairingCodeForTheWebApp(t *testing.T) {
+	d, srv := testDaemon(t)
+	url := srv.URL + "/api/browser/pair-code"
+	const ext = "kfpimnlefmdmcignkjflbkkndfboamdl" // the id fakeExtension says in its hello
+	// nothing is connected yet: not even the extension's own origin gets a code
+	if code, _ := do(t, "POST", url, d.extToken, "chrome-extension://"+ext, ""); code != 403 {
+		t.Fatalf("before the extension connects: %d", code)
+	}
+	fakeExtension(t, srv, func(string, map[string]any) (any, string) { return nil, "" })
+	// a web page, even an allowed one, is never the extension
+	if err := saveConfig(Config{Origins: []string{"https://app.example"}}); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := do(t, "POST", url, d.extToken, "https://app.example", ""); code != 403 {
+		t.Fatalf("an allowed page must not get a code this way: %d", code)
+	}
+	if code, _ := do(t, "POST", url, d.extToken, "", ""); code != 403 {
+		t.Fatalf("a caller with no origin must not get a code: %d", code)
+	}
+	// the right origin but another extension's id, or the right id without the token
+	if code, _ := do(t, "POST", url, d.extToken, "chrome-extension://someotherextension", ""); code != 403 {
+		t.Fatalf("another extension: %d", code)
+	}
+	if code, _ := do(t, "POST", url, "wrong", "chrome-extension://"+ext, ""); code != 401 {
+		t.Fatalf("a wrong token: %d", code)
+	}
+	if code, _ := do(t, "GET", url, d.extToken, "chrome-extension://"+ext, ""); code != 405 {
+		t.Fatalf("GET: %d", code)
+	}
+	// the connected extension, with its token, gets a code the web app can swap for access, once
+	code, out := do(t, "POST", url, d.extToken, "chrome-extension://"+ext, "")
+	if code != 200 || out["code"] == nil {
+		t.Fatalf("the extension must get a code: %d %v", code, out)
+	}
+	_, paired := do(t, "POST", srv.URL+"/api/pair", "", "https://app.example", `{"code":"`+out["code"].(string)+`"}`)
+	if paired["token"] != d.admin {
+		t.Fatalf("the code did not pair the page: %v", paired)
+	}
+	if c, _ := do(t, "POST", srv.URL+"/api/pair", "", "https://app.example", `{"code":"`+out["code"].(string)+`"}`); c != 403 {
+		t.Fatalf("the code must work once: %d", c)
+	}
+	// the person can switch it off
+	t.Setenv("ZOD_DAEMON_PAIRING", "off")
+	if c, _ := do(t, "POST", url, d.extToken, "chrome-extension://"+ext, ""); c != 403 {
+		t.Fatalf("pairing switched off must refuse: %d", c)
+	}
+	t.Setenv("ZOD_DAEMON_PAIRING", "")
+	// on a network it needs the admin token as well
+	d.exposed = true
+	if c, _ := do(t, "POST", url, d.extToken, "chrome-extension://"+ext, ""); c != 401 {
+		t.Fatalf("exposed daemon handed a code to the pairing token: %d", c)
+	}
+}
