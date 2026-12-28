@@ -76,6 +76,11 @@ type Config struct {
 	// Pairing lets the connected Chrome extension ask for a pairing code for the web app by itself (the app in the extension's side panel then pairs with
 	// nothing typed). Unset: on for a daemon on this computer only. Off it, `zod-daemon pair` and `zod-daemon open` are the only ways to pair.
 	Pairing *bool `json:"pairing,omitempty"`
+	// ModelAutoUpdate lets the daemon fetch the blind controller's model pack by itself (a few minutes after it starts, then at most once a day) and keep it current.
+	// Always OFF unless set here (or by ZOD_DAEMON_MODEL_AUTOUPDATE): the daemon contacts nothing for the model until the person asks, by `zod-daemon model install` or by this switch.
+	ModelAutoUpdate *bool `json:"modelAutoUpdate,omitempty"`
+	// ModelURL is the folder the model pack is downloaded from (it holds manifest.json). Empty: the model repository on GitHub. https only, or http for this computer.
+	ModelURL string `json:"modelUrl,omitempty"`
 }
 
 // listenHost: ZOD_DAEMON_HOST, else the config file, else this computer only.
