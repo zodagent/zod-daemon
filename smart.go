@@ -167,9 +167,9 @@ func firstNonEmpty(s ...string) string {
 func init() {
 	localTools = append(localTools,
 		tool{Name: "gmail_send", Group: "browser", Spec: "to:s subject:s body:s attachments:t? send:b? tabId:n?", Desc: "Write a Gmail message in the person's own Gmail: to, subject, body, attachments (a list of absolute file paths). It is sent ONLY when send is true; otherwise it stays an open draft in a tab for the person to read. Returns what Gmail showed as evidence (the attachment names, \"Message sent\").", Local: gmailSend},
-		tool{Name: "instagram_dm", Group: "browser", Spec: "user:s text:s images:t? send:b?", Desc: "Open the Instagram conversation with a user (instagram.com handle, no @), type the message once into the box and send it when send is true. Verifies the text is in the box exactly once before sending.", Local: dmRecipe("instagram")},
-		tool{Name: "whatsapp_send", Group: "browser", Spec: "phone:s text:s send:b?", Desc: "Open WhatsApp Web's chat with a phone number (digits, with country code) with the text typed in, and send it when send is true.", Local: dmRecipe("whatsapp")},
-		tool{Name: "linkedin_message", Group: "browser", Spec: "profile:s text:s send:b?", Desc: "Open a LinkedIn profile (its address), press Message, type the text once, and send it when send is true.", Local: dmRecipe("linkedin")},
+		tool{Name: "instagram_dm", Group: "browser", Spec: "user:s text:s images:t? send:b? url:s?", Desc: "Open the Instagram conversation with a user (instagram.com handle, no @), type the message once into the box and send it when send is true. Verifies the text is in the box exactly once before sending.", Local: dmRecipe("instagram")},
+		tool{Name: "whatsapp_send", Group: "browser", Spec: "phone:s text:s send:b? url:s?", Desc: "Open WhatsApp Web's chat with a phone number (digits, with country code) with the text typed in, and send it when send is true.", Local: dmRecipe("whatsapp")},
+		tool{Name: "linkedin_message", Group: "browser", Spec: "profile:s text:s send:b? url:s?", Desc: "Open a LinkedIn profile (its address), press Message, type the text once, and send it when send is true.", Local: dmRecipe("linkedin")},
 	)
 }
 
@@ -301,6 +301,9 @@ func dmRecipe(site string) func(*Daemon, context.Context, map[string]any) (any, 
 				return nil, fmt.Errorf("profile is the full https address of the LinkedIn profile")
 			}
 		}
+		if u := argStr(a, "url"); u != "" { // advanced: open this address instead (a copy of the page, a test page)
+			addr = u
+		}
 		files, err := recipeFiles(a["images"])
 		if err != nil {
 			return nil, err
@@ -309,7 +312,7 @@ func dmRecipe(site string) func(*Daemon, context.Context, map[string]any) (any, 
 		if err != nil {
 			return nil, err
 		}
-		if site == "linkedin" { // the profile's Message button opens the composer
+		if site == "linkedin" && argStr(a, "url") == "" { // the profile's Message button opens the composer
 			if _, err := d.toolJSON(ctx, "browser_click", map[string]any{"target": "Message", "tabId": tab}); err != nil {
 				return nil, fmt.Errorf("no Message button on that profile (not connected to them?): %v", err)
 			}
@@ -342,12 +345,49 @@ func dmRecipe(site string) func(*Daemon, context.Context, map[string]any) (any, 
 			out["note"] = "typed and left unsent in this tab; call with send: true to send"
 			return out, nil
 		}
-		s, err := d.toolJSON(ctx, "browser_press", map[string]any{"key": "Enter", "tabId": tab})
+		sent := d.autoSend(ctx, map[string]any{"tabId": tab}, textOut(map[string]any{}, false))
+		var sv map[string]any
+		_ = json.Unmarshal([]byte(resultText(sent)), &sv)
+		if sv["sent"] != true {
+			return nil, fmt.Errorf("could not send: %v", firstNonNil(sv["sendError"], "no Send button and Enter failed"))
+		}
+		out["sent"], out["evidence"] = true, fmt.Sprint(sv["how"])
+		return out, nil
+	}
+}
+
+func init() {
+	localTools = append(localTools,
+		tool{Name: "browser_settle", Group: "browser", Spec: "quietMs:n? timeoutSec:n? tabId:n?", Desc: "Wait until the page stops changing (its text and elements the same for quietMs, default 700) instead of a fixed number of seconds, up to timeoutSec (default 10, at most 30). It watches the page, not the network. Use it after a click that loads something.", Local: browserSettle},
+	)
+}
+
+func browserSettle(d *Daemon, ctx context.Context, a map[string]any) (any, error) {
+	quiet := time.Duration(min(max(argNum(a, "quietMs", 700), 100), 5000)) * time.Millisecond
+	limit := time.Duration(min(max(argNum(a, "timeoutSec", 10), 1), 30)) * time.Second
+	start := time.Now()
+	last, since := "", time.Now()
+	for {
+		args := map[string]any{"maxText": 4000.0, "maxElements": 60.0}
+		if a["tabId"] != nil {
+			args["tabId"] = a["tabId"]
+		}
+		raw, err := d.relay(ctx, "snapshot", args, 30*time.Second)
 		if err != nil {
 			return nil, err
 		}
-		out["sent"], out["evidence"] = true, "pressed Enter in the message box"
-		_ = s
-		return out, nil
+		var v map[string]any
+		_ = json.Unmarshal(raw, &v)
+		delete(v, "scroll")
+		b, _ := json.Marshal(v)
+		if cur := string(b); cur != last {
+			last, since = cur, time.Now()
+		} else if time.Since(since) >= quiet {
+			return map[string]any{"settled": true, "waitedMs": time.Since(start).Milliseconds()}, nil
+		}
+		if time.Since(start) > limit {
+			return map[string]any{"settled": false, "waitedMs": time.Since(start).Milliseconds(), "note": "the page was still changing"}, nil
+		}
+		sleep(ctx, 150*time.Millisecond)
 	}
 }

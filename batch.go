@@ -21,7 +21,7 @@ import (
 
 var thenTools = map[string]bool{
 	"browser_open": true, "browser_navigate": true, "browser_hover": true, "browser_fill": true, "browser_activate": true, "browser_click": true,
-	"browser_type": true, "browser_select": true, "browser_press": true, "browser_scroll": true, "browser_wait": true, "browser_wait_for": true, "browser_upload": true,
+	"browser_type": true, "browser_select": true, "browser_press": true, "browser_scroll": true, "browser_wait": true, "browser_wait_for": true, "browser_upload": true, "browser_settle": true,
 	"computer_move": true, "computer_pick_file": true, "computer_click": true, "computer_drag": true, "computer_mouse": true, "computer_type": true, "computer_key": true, "computer_scroll": true,
 }
 
@@ -88,6 +88,23 @@ func (d *Daemon) callTool(ctx context.Context, name string, args map[string]any)
 				addFallbackHint(res)
 			}
 			return res
+		}
+		if name == "browser_wait_for" {
+			if u, ok := a["urlContains"].(string); ok {
+				a["url"] = u
+				delete(a, "urlContains")
+			}
+			if tc, _ := a["titleContains"].(string); tc != "" { // the title is waited for in the page itself
+				delete(a, "titleContains")
+				a["selector"] = "title"
+				js := "return await new Promise((ok, no) => { const t0 = Date.now(); const q = " + jsString(tc) + ".toLowerCase(); (function tick() { if (document.title.toLowerCase().includes(q)) return ok(document.title); if (Date.now() - t0 > " + fmt.Sprint(int(argNum(a, "seconds", 10)*1000)) + ") return no(new Error('the title still is: ' + document.title)); setTimeout(tick, 150) })() })"
+				delete(a, "selector")
+				ea := map[string]any{"code": js}
+				if a["tabId"] != nil {
+					ea["tabId"] = a["tabId"]
+				}
+				return d.callToolCore(ctx, "browser_eval", ea)
+			}
 		}
 		if name == "browser_eval" {
 			if code, ok := a["code"].(string); ok {
@@ -688,3 +705,5 @@ func substituteRefs(args map[string]any, results []any, lastTab any) {
 		}
 	}
 }
+
+func jsString(s string) string { b, _ := json.Marshal(s); return string(b) }
