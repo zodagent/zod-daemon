@@ -65,7 +65,11 @@ func (d *Daemon) callTool(ctx context.Context, name string, args map[string]any)
 	delete(a, "verbose")
 	if t.Group == "browser" {
 		if err := d.resolveTargets(ctx, name, a); err != nil {
-			return textOut(map[string]any{"error": err.Error()}, true)
+			res := textOut(map[string]any{"error": err.Error()}, true)
+			if d.groupOn("computer") {
+				addFallbackHint(res)
+			}
+			return res
 		}
 		if name == "browser_eval" {
 			if code, ok := a["code"].(string); ok {
