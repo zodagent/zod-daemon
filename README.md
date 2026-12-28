@@ -19,7 +19,7 @@ An open source MCP server in a single Go binary. No runtime to install, no cloud
 
 The Zod daemon is a background program (one binary of about 8 MB, written in Go, nothing else to install) that gives Zod, and any [MCP](https://modelcontextprotocol.io) client such as **Claude Code, Cursor or Claude Desktop**, **41 tools** on your computer. It serves the **browser tools** through the [Zod Browser extension](https://github.com/zodagent/zod-browser-extension) (tabs, pages, forms, bookmarks, history, downloads, logged in as you), **file and shell tools** for the whole computer, **web search and page reading**, **other MCP servers as connectors**, and **scheduled JavaScript routines**. It has a command line, a local control API and an MCP endpoint, and it can start at login.
 
-**Status: early (0.8.2).** Tested on Linux, including against the real Chrome extension. The macOS and Windows builds compile and are published, but nobody has run them yet; see [Not done yet](#not-done-yet).
+**Status: early (0.8.3).** Tested on Linux, including against the real Chrome extension. The macOS and Windows builds compile and are published, but nobody has run them yet; see [Not done yet](#not-done-yet).
 
 ## Why it is different
 
@@ -45,7 +45,7 @@ Windows (PowerShell):
 irm https://github.com/zodagent/zod-daemon/releases/latest/download/install.ps1 | iex
 ```
 
-The script downloads the binary for your computer, checks its SHA-256 against `checksums.txt`, installs it (`~/.local/bin`, or `%LOCALAPPDATA%\zod-daemon` on Windows), sets it to start at login and starts it. Then install the [browser extension](https://github.com/zodagent/zod-browser-extension/releases/latest): it finds the daemon by itself within seconds.
+The script downloads the binary for your computer, checks its SHA-256 against `checksums.txt`, installs it (`~/.local/bin`, or `%LOCALAPPDATA%\zod-daemon` on Windows), sets it to start at login and starts it. If the `claude` command is there, it also registers the daemon with Claude Code as the MCP server `zod-browser` (an entry of that name that points somewhere else is replaced; `ZOD_DAEMON_NO_CLAUDE=1` skips this), so a new Claude Code session has the tools with nothing to type. Then install the [browser extension](https://github.com/zodagent/zod-browser-extension/releases/latest): it finds the daemon by itself within seconds.
 
 You can also download a binary from the [releases](https://github.com/zodagent/zod-daemon/releases) page and run `zod-daemon start`, or [run it in Docker](#run-it-in-docker-servers-and-deployments).
 
@@ -253,7 +253,7 @@ Everything the command line does goes through a local HTTP API on the daemon's p
 
 ## The blind controller's model pack
 
-> **Not in a release yet.** This section describes the `blind-model-pack` branch. The released 0.8.2 does not have the `model` command.
+> **Not in a release yet.** This section describes the `blind-model-pack` branch. The released 0.8.3 does not have the `model` command.
 
 The [blind controller](https://github.com/zodagent/zod-blind-controller) is a 931-weight network that proposes the next order for an agent harness (which tool, model or agent to use on which objective, or to wait, check or finish). It is published as a **model pack**: one JSON data file, never code, specified in that repository's [`MODEL_PACK.md`](https://github.com/zodagent/zod-blind-controller/blob/main/MODEL_PACK.md). The daemon downloads it, checks it and keeps it in its own folder (`models/`). The code is the `modelpack` package (Go standard library only).
 
@@ -298,6 +298,7 @@ docker exec zod-daemon zod-daemon status            # the CLI works inside the c
 | `ZOD_DAEMON_AUTOUPDATE` | `1` or `0`: self-update (wins over the setting) |
 | `ZOD_DAEMON_BUN` | the Bun to run routines with |
 | `ZOD_DAEMON_NO_EXTENSION` | `1`: the installers do not install the extension |
+| `ZOD_DAEMON_NO_CLAUDE` | `1`: the installers do not register the daemon with Claude Code |
 | `ZOD_DAEMON_MODEL_URL`, `ZOD_DAEMON_MODEL_AUTOUPDATE` | the model pack's source and background check (unreleased) |
 
 ## How it is safe
@@ -332,7 +333,7 @@ What it does not do: it does not stop an agent you connected from doing what you
 ## Build from source
 
 ```bash
-./build.sh 0.8.2     # Go only; builds all five systems from Linux into dist/
+./build.sh 0.8.3     # Go only; builds all five systems from Linux into dist/
 go test ./...
 ```
 
