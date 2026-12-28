@@ -71,6 +71,8 @@ type Config struct {
 	// Files and Shell switch the daemon's file and shell tools. Unset means on for a daemon on this computer only, off once it listens beyond it.
 	Files *bool `json:"files,omitempty"`
 	Shell *bool `json:"shell,omitempty"`
+	// Computer switches the daemon's desktop tools (the whole screen, the mouse and the keyboard). Unset: like files and shell.
+	Computer *bool `json:"computer,omitempty"`
 	// AutoUpdate switches the daemon (and the extension it manages) updating itself. Unset: on for a daemon on this computer only.
 	AutoUpdate *bool `json:"autoUpdate,omitempty"`
 	// Pairing lets the connected Chrome extension ask for a pairing code for the web app by itself (the app in the extension's side panel then pairs with

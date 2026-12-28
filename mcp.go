@@ -101,6 +101,12 @@ func (d *Daemon) callTool(ctx context.Context, name string, args map[string]any)
 		if err != nil {
 			return textOut(map[string]any{"error": err.Error()}, true)
 		}
+		if pic, ok := v.(imageResult); ok { // a tool with a picture to show: its text, then the image
+			return map[string]any{"content": []any{
+				textOut(pic.Text, false)["content"].([]any)[0],
+				map[string]any{"type": "image", "data": pic.Data, "mimeType": pic.Mime},
+			}}
+		}
 		return textOut(v, false)
 	}
 	if t.Cmd == "" { // browser_status
