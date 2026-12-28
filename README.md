@@ -17,7 +17,7 @@ An open source MCP server in a single Go binary. No runtime to install, no cloud
 
 </div>
 
-The Zod daemon is a background program (one binary of about 8 MB, written in Go, nothing else to install) that gives Zod, and any [MCP](https://modelcontextprotocol.io) client such as **Claude Code, Cursor or Claude Desktop**, **51 tools** on your computer. It serves the **browser tools** through the [Zod Browser extension](https://github.com/zodagent/zod-browser-extension) (tabs, pages, forms, bookmarks, history, downloads, logged in as you), **file and shell tools** for the whole computer, **web search and page reading**, **other MCP servers as connectors**, and **scheduled JavaScript routines**. It has a command line, a local control API and an MCP endpoint, and it can start at login.
+The Zod daemon is a background program (one binary of about 8 MB, written in Go, nothing else to install) that gives Zod, and any [MCP](https://modelcontextprotocol.io) client such as **Claude Code, Cursor or Claude Desktop**, **54 tools** on your computer. It serves the **browser tools** through the [Zod Browser extension](https://github.com/zodagent/zod-browser-extension) (tabs, pages, forms, bookmarks, history, downloads, logged in as you), **file and shell tools** for the whole computer, **web search and page reading**, **other MCP servers as connectors**, and **scheduled JavaScript routines**. It has a command line, a local control API and an MCP endpoint, and it can start at login.
 
 **Status: early (0.8.3).** Tested on Linux, including against the real Chrome extension. The macOS and Windows builds compile and are published, but nobody has run them yet; see [Not done yet](#not-done-yet).
 
@@ -108,14 +108,14 @@ The daemon keeps its files (admin token, state, log, config, routines) in its ow
 
 ## The tools
 
-51 tools, in five groups. `zod-daemon tools` prints the list with their descriptions.
+54 tools, in five groups. `zod-daemon tools` prints the list with their descriptions.
 
 | Group | Tools | Notes |
 |---|---|---|
-| **Browser (26)** | `browser_status`, `browser_tabs`, `browser_open`, `browser_navigate`, `browser_snapshot`, `browser_find`, `browser_wait_for`, `browser_wait`, `browser_hover`, `browser_click`, `browser_type`, `browser_fill`, `browser_select`, `browser_press`, `browser_scroll`, `browser_eval`, `browser_activate`, `browser_screenshot`, `browser_close_tab`, `browser_tab_actions`, `browser_windows`, `browser_tab_groups`, `browser_bookmarks`, `browser_history`, `browser_downloads`, `browser_recently_closed` | Through the [Chrome extension](https://github.com/zodagent/zod-browser-extension), in your own logged-in Chrome |
+| **Browser (28)** | `browser_status`, `browser_tabs`, `browser_open`, `browser_navigate`, `browser_snapshot`, `browser_find`, `browser_wait_for`, `browser_wait`, `browser_hover`, `browser_click`, `browser_type`, `browser_fill`, `browser_select`, `browser_press`, `browser_scroll`, `browser_eval`, `browser_activate`, `browser_screenshot`, `browser_close_tab`, `browser_tab_actions`, `browser_windows`, `browser_tab_groups`, `browser_bookmarks`, `browser_history`, `browser_downloads`, `browser_recently_closed`, `browser_upload`, `browser_batch` | Through the [Chrome extension](https://github.com/zodagent/zod-browser-extension), in your own logged-in Chrome |
 | **Files (7)** | `fs_list`, `fs_stat`, `fs_read`, `fs_write`, `fs_mkdir`, `fs_move`, `fs_delete` | [Files and terminal](#files-and-terminal) |
 | **Shell (6)** | `shell_run`, `shell_start`, `shell_read`, `shell_write`, `shell_stop`, `shell_list` | [Files and terminal](#files-and-terminal) |
-| **Computer (10)** | `computer_screenshot`, `computer_screen_size`, `computer_move`, `computer_click`, `computer_drag`, `computer_mouse`, `computer_wait`, `computer_type`, `computer_key`, `computer_scroll` | The whole desktop, not just Chrome: [Computer use](#computer-use) |
+| **Computer (11)** | `computer_screenshot`, `computer_screen_size`, `computer_move`, `computer_click`, `computer_drag`, `computer_mouse`, `computer_wait`, `computer_type`, `computer_key`, `computer_scroll`, `computer_batch` | The whole desktop, not just Chrome: [Computer use](#computer-use) |
 | **Web (2)** | `web_fetch`, `web_search` | [Web tools](#web-tools) |
 
 Plus whatever **connectors** you start, named `<id>__<tool>`.
@@ -191,6 +191,17 @@ zod-daemon access files on
 ```
 
 `zod-daemon pause` switches every tool off, these included. Every call also needs the admin token.
+
+## Fast to use
+
+- **`browser_batch` / `computer_batch`**: many steps, one call, one answer (stops at the first failure; screenshots come back as images). A step is `{"op":"click","target":"Send"}`; `op` is a tool name without its prefix.
+- **`browser_upload`**: put a file into a page with no operating-system file picker: `{ "path": "/tmp/a.pdf", "target": "Attach files" }` (or a `ref`, or nothing for the page's own, even hidden, file input). Checked live in Chrome against a button, a file input by ref, and a hidden input.
+- **`target`** on `browser_click`, `browser_type`, `browser_hover`, `browser_select` and in `browser_fill`'s fields: name what is on the page by its text or label, no snapshot or stale ref.
+- **Small answers**: an action's `after` snapshot lists its elements only when the page is small or the address changed; `verbose: true` gives the lot.
+- **`then: "screenshot"`** on any browser or computer action shows the result in the same call.
+- **`space: "shot"`** on `computer_click`, `computer_move`, `computer_drag`, `computer_scroll`: coordinates read off the last (shrunken) screenshot, no arithmetic.
+- **`browser_eval`** takes a single expression (`document.title`) without `return`.
+- Open MCP sessions learn about new or removed tools by themselves (`notifications/tools/list_changed`).
 
 ## Computer use
 

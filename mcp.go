@@ -92,7 +92,7 @@ func (d *Daemon) instructions() string {
 	return s
 }
 
-func (d *Daemon) callTool(ctx context.Context, name string, args map[string]any) map[string]any {
+func (d *Daemon) callToolCore(ctx context.Context, name string, args map[string]any) map[string]any {
 	t, ok := toolByName(name)
 	if !ok {
 		if !d.paused.Load() {
@@ -118,6 +118,9 @@ func (d *Daemon) callTool(ctx context.Context, name string, args map[string]any)
 				textOut(pic.Text, false)["content"].([]any)[0],
 				map[string]any{"type": "image", "data": pic.Data, "mimeType": pic.Mime},
 			}}
+		}
+		if br, ok := v.(batchResult); ok {
+			return map[string]any{"content": append([]any{textOut(br.Text, false)["content"].([]any)[0]}, br.Images...)}
 		}
 		return textOut(v, false)
 	}

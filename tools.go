@@ -25,14 +25,14 @@ var tools = []tool{
 	{"browser_snapshot", "snapshot", tab + " maxText:n? maxElements:n?", "Read the page: its text and a numbered list of what can be clicked or typed into (use the numbers as ref). Do this before acting.", 0, "browser", nil},
 	{"browser_find", "find", "query:s limit:n? " + tab, "Find text on the page (visible text, labels, placeholders) and get a ref for what holds it.", 0, "browser", nil},
 	{"browser_wait_for", "waitfor", "text:s? textGone:s? selector:s? url:s? seconds:n? " + tab, "Wait until the page shows text, loses textGone, has a CSS selector, or its address contains url (up to seconds, default 10, at most 20).", 25000, "browser", nil},
-	{"browser_hover", "hover", "ref:n " + tab, "Move the pointer over an element by its ref.", 0, "browser", nil},
-	{"browser_fill", "fill", "fields:o " + tab, "Fill several form fields at once: fields is a list of { ref, value } or { ref, checked }.", 0, "browser", nil},
+	{"browser_hover", "hover", "ref:n? target:s? " + tab, "Move the pointer over an element by its ref, or by the text it shows (target).", 0, "browser", nil},
+	{"browser_fill", "fill", "fields:o " + tab, "Fill several form fields at once: fields is a list of { ref, value } or { ref, checked }; instead of a ref, a field can name its label or placeholder: { target: \"Subject\", value }.", 0, "browser", nil},
 	{"browser_eval", "eval", "code:s " + tab, "Run JavaScript inside the page (the body of an async function; `return` the result). It runs as the person, in their logged-in page.", 0, "browser", nil},
 	{"browser_activate", "activate", "tabId:n", "Bring a tab to the front and work in it.", 0, "browser", nil},
 	{"browser_screenshot", "screenshot", tab, "A picture of the tab as it looks now (the browser window). Takes no focus.", 0, "browser", nil},
-	{"browser_click", "click", "ref:n? x:n? y:n? picture:b? button:s? double:b? force:b? label:s? " + tab, "Click an element by its ref (from browser_snapshot or browser_find), or at a point x, y. Returns the page after. A native file picker or any dialog outside the page cannot be clicked here: use computer_screenshot and computer_click.", 0, "browser", nil},
-	{"browser_type", "type", "ref:n text:s clear:b? submit:b? label:s? " + tab, "Type into a field by its ref the way a keyboard does. clear (default) replaces; submit presses Enter afterwards.", 0, "browser", nil},
-	{"browser_select", "select", "ref:n value:s " + tab, "Choose an option in a dropdown by its ref, by value or visible text.", 0, "browser", nil},
+	{"browser_click", "click", "ref:n? target:s? x:n? y:n? picture:b? button:s? double:b? force:b? label:s? " + tab, "Click an element by its ref (from browser_snapshot or browser_find), by the text it shows (target: \"Send\", no snapshot needed), or at a point x, y. Returns the page after. A native file picker or any dialog outside the page cannot be clicked here: use computer_screenshot and computer_click.", 0, "browser", nil},
+	{"browser_type", "type", "ref:n? target:s? text:s clear:b? submit:b? label:s? " + tab, "Type into a field by its ref, or by its label or placeholder (target: \"Subject\"), the way a keyboard does. clear (default) replaces; submit presses Enter afterwards.", 0, "browser", nil},
+	{"browser_select", "select", "ref:n? target:s? value:s " + tab, "Choose an option in a dropdown by its ref (or target, the text of the field), by value or visible text.", 0, "browser", nil},
 	{"browser_press", "press", "key:s " + tab, "Press a key or combination (Enter, Escape, Tab, ArrowDown, Control+a, ...) where the focus is.", 0, "browser", nil},
 	{"browser_scroll", "scroll", "direction:s amount:n? ref:n? " + tab, "Scroll: direction up, down, top, bottom, or \"to\" with a ref to bring that element into view.", 0, "browser", nil},
 	{"browser_wait", "wait", "seconds:n " + tab, "Wait up to 10 seconds for a page to settle, then say what is on screen.", 15000, "browser", nil},
@@ -84,7 +84,11 @@ func allTools() []tool {
 		t.Group = "browser"
 		out = append(out, t)
 	}
-	return append(out, localTools...)
+	out = append(out, localTools...)
+	for i := range out {
+		out[i].Spec = withExtras(out[i].Name, out[i].Spec)
+	}
+	return out
 }
 
 func toolByName(name string) (tool, bool) {
