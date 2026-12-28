@@ -45,6 +45,21 @@ try {
     # the Chrome extension: download it, open Chrome at chrome://extensions and put its folder on the clipboard
     try { & $exe extension install } catch { Write-Host 'Could not prepare the extension; later: zod-daemon extension install' }
   }
+  # Claude Code: register the daemon as its MCP server once. An entry called zod-browser that points somewhere else is replaced; anything else is left alone.
+  # ZOD_DAEMON_NO_CLAUDE=1 skips it.
+  if (-not $env:ZOD_DAEMON_NO_CLAUDE) {
+    $claude = Get-Command claude -ErrorAction SilentlyContinue
+    if ($claude) {
+      $have = (& claude mcp get zod-browser 2>$null | Out-String)
+      if ($have.Contains($exe)) { Write-Host 'Claude Code already uses this daemon (zod-browser).' }
+      else {
+        try { & claude mcp remove zod-browser --scope user 2>$null | Out-Null } catch {}
+        & claude mcp add --scope user zod-browser -- $exe mcp 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) { Write-Host 'Registered with Claude Code as zod-browser: start a new Claude Code session to use it.' }
+        else { Write-Host "Could not register with Claude Code; run:  claude mcp add --scope user zod-browser -- $exe mcp" }
+      }
+    } else { Write-Host "Use it from Claude Code:  claude mcp add --scope user zod-browser -- $exe mcp" }
+  }
   Write-Host ''
   Write-Host 'The daemon and its extension copy update themselves (zod-daemon autoupdate off to stop that).'
   Write-Host 'Control the daemon with: zod-daemon status | pause | resume | restart | stop | logs | help'
