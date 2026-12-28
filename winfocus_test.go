@@ -27,6 +27,7 @@ func (f *fakeWinDesk) findElement(_ context.Context, w winInfo, name, role strin
 	}
 	return 0, 0, 0, 0, context.DeadlineExceeded
 }
+func (f *fakeWinDesk) invoke(context.Context, winInfo, string, string) error { return errNoInvoke }
 func (f *fakeWinDesk) grabFocus(_ context.Context, w winInfo) error {
 	f.grabbed = w.ID
 	for i := range f.wins {

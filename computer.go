@@ -321,6 +321,14 @@ func computerClick(_ *Daemon, ctx context.Context, a map[string]any) (any, error
 		}
 		x, y := pointerX, pointerY
 		if nm := argStr(a, "name"); nm != "" { // a control by its accessible name: no picture, no coordinates
+			plain := argStr(a, "button") == "" || argStr(a, "button") == "left"
+			if wd, ok := d.(windower); ok && plain && !argBool(a, "double", false) && !argBool(a, "triple", false) && argStr(a, "modifiers") == "" {
+				if win, err := namedWindow(ctx, wd, argStr(a, "window")); err == nil {
+					if err := wd.invoke(ctx, *win, nm, argStr(a, "role")); err == nil {
+						return map[string]any{"clicked": true, "method": "accessibility action", "name": nm, "window": win.Title}, nil
+					}
+				}
+			}
 			cx, cy, _, err := resolveName(ctx, d, argStr(a, "window"), nm, argStr(a, "role"))
 			if err != nil {
 				return nil, err

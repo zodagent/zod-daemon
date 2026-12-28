@@ -368,3 +368,7 @@ func (d *winDesk) grabFocus(ctx context.Context, win winInfo) error {
 	_, err := d.run(ctx, "focus "+win.ID)
 	return err
 }
+
+func (d *winDesk) invoke(ctx context.Context, win winInfo, name, role string) error {
+	return errNoInvoke
+}

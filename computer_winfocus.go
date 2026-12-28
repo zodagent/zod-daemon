@@ -27,7 +27,11 @@ type windower interface {
 	windows(ctx context.Context) ([]winInfo, error)
 	findElement(ctx context.Context, win winInfo, name, role string) (x, y, w, h int, err error)
 	grabFocus(ctx context.Context, win winInfo) error
+	// invoke does a control's default action by its name, with no coordinates (errNoInvoke: this platform or control cannot)
+	invoke(ctx context.Context, win winInfo, name, role string) error
 }
+
+var errNoInvoke = errors.New("no action to invoke")
 
 func init() {
 	localTools = append(localTools,
@@ -202,6 +206,20 @@ func cycleTo(ctx context.Context, d desktop, w windower, id string) error {
 	return errors.New("Alt+Tab did not reach it")
 }
 
+// namedWindow is the window a control is looked for in: the named one, or the focused one.
+func namedWindow(ctx context.Context, w windower, q string) (*winInfo, error) {
+	ws, err := w.windows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range ws {
+		if (q == "" && ws[i].Focused) || (q != "" && matchWindow(ws[i], q)) {
+			return &ws[i], nil
+		}
+	}
+	return nil, errors.New("no such window")
+}
+
 // resolveName finds where a control with this accessible name is, in the named window or the focused one, and returns the centre of its box.
 func resolveName(ctx context.Context, d desktop, win, name, role string) (int, int, *winInfo, error) {
 	w, ok := d.(windower)
@@ -225,11 +243,20 @@ func resolveName(ctx context.Context, d desktop, win, name, role string) (int, i
 		}
 		return 0, 0, nil, fmt.Errorf("no window matches %q (computer_windows lists them)", win)
 	}
+	if in, err := d.info(ctx); err == nil && !positionKnown(*target, in) {
+		return 0, 0, target, fmt.Errorf("where the window %q is on the screen is not known (a Wayland program cannot say): its controls can be pressed by name with computer_click {name} but not located; use computer_screenshot for coordinates", target.Title)
+	}
 	x, y, bw, bh, err := w.findElement(ctx, *target, name, role)
 	if err != nil {
 		return 0, 0, target, err
 	}
 	return x + bw/2, y + bh/2, target, nil
+}
+
+// positionKnown says whether a window's reported position is a position on the screen. A Wayland client reports 0,0 whatever its place, so a window
+// at 0,0 that does not span the screen has an unknown one.
+func positionKnown(w winInfo, in screenInfo) bool {
+	return !(w.X == 0 && w.Y == 0 && w.W < in.Width-40)
 }
 
 // windowRegion is the box of the window a screenshot is wanted of.
@@ -246,6 +273,9 @@ func windowRegion(ctx context.Context, d desktop, q string, in screenInfo) (imag
 	}
 	if t == nil {
 		return image.Rectangle{}, nil, fmt.Errorf("no window matches %q (computer_windows lists them)", q)
+	}
+	if !positionKnown(*t, in) {
+		return image.Rectangle{}, t, fmt.Errorf("where the window %q is on the screen is not known (a Wayland program cannot say): take a screenshot of the whole screen or a region", t.Title)
 	}
 	r := image.Rect(t.X, t.Y, t.X+t.W, t.Y+t.H).Intersect(image.Rect(0, 0, in.Width, in.Height))
 	if r.Empty() {

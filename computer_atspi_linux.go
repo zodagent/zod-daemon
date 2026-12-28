@@ -112,10 +112,11 @@ func (a *atspi) state(r atspiRef) (set map[int]bool) {
 }
 
 func (a *atspi) extents(r atspiRef) (x, y, w, h int32, ok bool) {
-	if err := a.obj(r).CallWithContext(a.ctx, atspiComponent+".GetExtents", 0, uint32(0)).Store(&x, &y, &w, &h); err != nil {
+	var e struct{ X, Y, W, H int32 } // the answer is one structure (iiii)
+	if err := a.obj(r).CallWithContext(a.ctx, atspiComponent+".GetExtents", 0, uint32(0)).Store(&e); err != nil {
 		return 0, 0, 0, 0, false
 	}
-	return x, y, w, h, true
+	return e.X, e.Y, e.W, e.H, true
 }
 
 // windows lists the top-level windows of every application.
@@ -166,7 +167,40 @@ func (l *linuxDesk) windows(ctx context.Context) ([]winInfo, error) {
 
 // findElement looks in a window for a visible control with this name (exact first, then a part), and returns its box on the screen.
 func (l *linuxDesk) findElement(ctx context.Context, win winInfo, name, role string) (x, y, w, h int, err error) {
+	x, y, w, h, _, err = l.findRef(ctx, win, name, role, false)
+	return
+}
+
+// invoke does the control's own default action (a button's press), with no coordinates: where a window is on a Wayland screen is not something its
+// own program can say, so a position read from it cannot be trusted, but the action needs none.
+func (l *linuxDesk) invoke(ctx context.Context, win winInfo, name, role string) error {
+	_, _, _, _, did, err := l.findRef(ctx, win, name, role, true)
+	if err != nil {
+		return err
+	}
+	if !did {
+		return errNoInvoke
+	}
+	return nil
+}
+
+func (l *linuxDesk) findRef(ctx context.Context, win winInfo, name, role string, act bool) (x, y, w, h int, did bool, err error) {
 	want := strings.ToLower(strings.TrimSpace(name))
+	found := func(a *atspi, r atspiRef) error {
+		if act {
+			var ok bool
+			if e := a.obj(r).CallWithContext(a.ctx, atspiAction+".DoAction", 0, int32(0)).Store(&ok); e == nil && ok {
+				did = true
+			}
+			return nil
+		}
+		bx, by, bw, bh, ok := a.extents(r)
+		if !ok || bw <= 0 || bh <= 0 {
+			return errors.New("the control has no box on the screen")
+		}
+		x, y, w, h = int(bx), int(by), int(bw), int(bh)
+		return nil
+	}
 	err = l.atspiRun(ctx, func(a *atspi) error {
 		type item struct {
 			r     atspiRef
@@ -188,9 +222,7 @@ func (l *linuxDesk) findElement(ctx context.Context, win winInfo, name, role str
 				nm := strings.ToLower(strings.TrimSpace(a.name(it.r)))
 				if nm != "" && (role == "" || strings.EqualFold(a.roleName(it.r), role)) {
 					if nm == want {
-						bx, by, bw, bh, ok := a.extents(it.r)
-						if ok && bw > 0 && bh > 0 {
-							x, y, w, h = int(bx), int(by), int(bw), int(bh)
+						if found(a, it.r) == nil {
 							partial = nil
 							return nil
 						}
@@ -206,12 +238,8 @@ func (l *linuxDesk) findElement(ctx context.Context, win winInfo, name, role str
 				}
 			}
 		}
-		if partial != nil {
-			bx, by, bw, bh, ok := a.extents(*partial)
-			if ok && bw > 0 && bh > 0 {
-				x, y, w, h = int(bx), int(by), int(bw), int(bh)
-				return nil
-			}
+		if partial != nil && found(a, *partial) == nil {
+			return nil
 		}
 		return fmt.Errorf("no visible control named %q in the window %q (its accessible names are what a person would read on it)", name, win.Title)
 	})
