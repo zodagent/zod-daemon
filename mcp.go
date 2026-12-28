@@ -45,7 +45,7 @@ func (d *Daemon) handleRPC(ctx context.Context, m rpcRequest) map[string]any {
 		_ = json.Unmarshal(m.Params, &p)
 		return rpcResult(m.ID, map[string]any{
 			"protocolVersion": orStr(p.ProtocolVersion, "2025-03-26"),
-			"capabilities":    map[string]any{"tools": map[string]any{}},
+			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": true}},
 			"serverInfo":      map[string]any{"name": "zod-daemon", "version": Version},
 			"instructions":    d.instructions(),
 		})
@@ -84,7 +84,7 @@ func (d *Daemon) handleRPC(ctx context.Context, m rpcRequest) map[string]any {
 func (d *Daemon) instructions() string {
 	s := "Controls the Chrome you are logged in to, through the Zod Browser extension. Call browser_snapshot before acting."
 	if d.groupOn("computer") {
-		s += " When the browser tools cannot do something (a native file picker or other operating-system dialog, a drag, a right-click menu, another app, anything outside the page), use the computer_* tools: computer_screenshot shows the whole screen, then computer_move, computer_click, computer_drag, computer_mouse, computer_scroll, computer_type and computer_key work the real mouse and keyboard in the screen's own pixels. Look again with computer_screenshot after each step. Never approve an operating-system permission prompt on the person's behalf."
+		s += " When the browser tools cannot do something (a native file picker or other operating-system dialog, a drag, a right-click menu, another app, anything outside the page), use the computer_* tools: computer_screenshot shows the whole screen, then computer_move, computer_click, computer_drag, computer_mouse, computer_scroll, computer_type and computer_key work the real mouse and keyboard in the screen's own pixels. Look again with computer_screenshot after each step. Keys and typing go to the window that has the focus: click the target window first and check with a screenshot. In a GNOME or GTK file picker press ctrl+l, type the full path and press Return. Use these tools instead of starting ydotool or xdotool yourself. Never approve an operating-system permission prompt on the person's behalf."
 	}
 	if d.groupOn("shell") {
 		s += " shell_* runs commands and fs_* reads and writes files on this computer."

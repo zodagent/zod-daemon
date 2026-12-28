@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -486,6 +488,37 @@ func cliMCP() error {
 	client := &http.Client{Timeout: 120 * time.Second}
 	in := bufio.NewReaderSize(os.Stdin, 1<<20)
 	out := bufio.NewWriter(os.Stdout)
+	var outMu sync.Mutex
+	// A client reads the tool list once, when it connects. When it changes later (a switch, an update that brings new tools), tell the client, so a
+	// session that is already open picks the new tools up instead of keeping the old list until it is restarted.
+	go func() {
+		var last [32]byte
+		first := true
+		probe := []byte(`{"jsonrpc":"2.0","id":"zod-poll","method":"tools/list"}`)
+		for {
+			time.Sleep(4 * time.Second)
+			req, _ := http.NewRequest("POST", url, bytes.NewReader(probe))
+			req.Header.Set("Authorization", "Bearer "+tok)
+			req.Header.Set("Content-Type", "application/json")
+			resp, e := client.Do(req)
+			if e != nil {
+				continue
+			}
+			body, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if resp.StatusCode != 200 {
+				continue
+			}
+			sum := sha256.Sum256(body)
+			if !first && sum != last {
+				outMu.Lock()
+				out.WriteString(`{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}` + "\n")
+				out.Flush()
+				outMu.Unlock()
+			}
+			last, first = sum, false
+		}
+	}()
 	for {
 		line, err := in.ReadBytes('\n')
 		if len(bytes.TrimSpace(line)) > 0 {
@@ -498,9 +531,11 @@ func cliMCP() error {
 				body, _ := io.ReadAll(resp.Body)
 				resp.Body.Close()
 				if resp.StatusCode == 200 && len(body) > 0 {
+					outMu.Lock()
 					out.Write(bytes.TrimSpace(body))
 					out.WriteByte('\n')
 					out.Flush()
+					outMu.Unlock()
 				}
 			}
 		}
