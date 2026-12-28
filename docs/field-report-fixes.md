@@ -1,6 +1,6 @@
 # Field report: what agents hit in real use, and where each item stands
 
-From a real session on Ubuntu GNOME (Wayland) with Claude Code over MCP: attach a file to an email and send it, then send a direct message. The first run took about 40 tool calls; the goal is one call, or one batch, per intent. This is the checklist that came out of it, with its status in daemon 0.9.8 and extension 1.19.4. (The original report named real people and chats; it is not published.)
+From a real session on Ubuntu GNOME (Wayland) with Claude Code over MCP: attach a file to an email and send it, then send a direct message. The first run took about 40 tool calls; the goal is one call, or one batch, per intent. This is the checklist that came out of it, with its status in daemon 0.9.9 and extension 1.19.4. (The original report named real people and chats; it is not published.)
 
 | # | Problem | Status |
 |---|---|---|
@@ -26,5 +26,5 @@ From a real session on Ubuntu GNOME (Wayland) with Claude Code over MCP: attach 
 | 21 | Variables and conditions in batches | Fixed: `set`, `ifVisible`, `retry`, `onError`. |
 | 22 | Recipes | `gmail_send` checked on real Gmail (draft, chip shown, nothing sent). `instagram_dm`, `whatsapp_send`, `linkedin_message` checked against local copies of a message box (typed once, sent once); their selectors are NOT verified on the real sites (opening a thread sends read receipts). |
 | 23 | Controls by accessible name (AT-SPI) | Fixed on Linux: `computer_click {name}` presses the control's accessibility action. |
-| 24 | `browser_act` (goal to actions) | Not built: it needs a language model; the blind controller model pack is a small shadow-only network that cannot act. |
+| 24 | `browser_act` (goal to actions) | Built for a model YOU configure (`ZOD_DAEMON_LLM_*`; off otherwise): look, ask, do, repeat; sends/posts/pays/deletes need `allowSend`. Checked with a scripted model in Chrome; not with a real model. The blind controller pack cannot act, so it is not used. |
 | 25, 26 | `shell_run` pkill note, tool contracts | Done in the tool descriptions. |
