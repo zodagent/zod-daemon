@@ -18,6 +18,7 @@ import (
 	"os/signal"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -494,6 +495,7 @@ func cliMCP() error {
 	in := bufio.NewReaderSize(os.Stdin, 1<<20)
 	out := bufio.NewWriter(os.Stdout)
 	var outMu sync.Mutex
+	var session atomic.Pointer[string] // the Mcp-Session-Id the daemon gave at initialize
 	// A client reads the tool list once, when it connects. When it changes later (a switch, an update that brings new tools), tell the client, so a
 	// session that is already open picks the new tools up instead of keeping the old list until it is restarted.
 	go func() {
@@ -530,11 +532,17 @@ func cliMCP() error {
 			req, _ := http.NewRequest("POST", url, bytes.NewReader(line))
 			req.Header.Set("Authorization", "Bearer "+tok)
 			req.Header.Set("Content-Type", "application/json")
+			if sid := session.Load(); sid != nil { // the daemon named this connection at initialize: say so on every message, so its calls show under the client's name
+				req.Header.Set(sessionHeader, *sid)
+			}
 			if resp, e := client.Do(req); e != nil {
 				fmt.Fprintln(os.Stderr, "zod-daemon: ", e)
 			} else {
 				body, _ := io.ReadAll(resp.Body)
 				resp.Body.Close()
+				if sid := resp.Header.Get(sessionHeader); sid != "" {
+					session.Store(&sid)
+				}
 				if resp.StatusCode == 200 && len(body) > 0 {
 					outMu.Lock()
 					out.Write(bytes.TrimSpace(body))

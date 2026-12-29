@@ -277,11 +277,66 @@ Everything the command line does goes through a local HTTP API on the daemon's p
 | `/mcp` | MCP over HTTP, one JSON-RPC message per request |
 | `/api/daemon/status` | the same as `zod-daemon status --json` |
 | `/api/daemon/pause`, `/resume`, `/restart`, `/quit` | control the daemon |
+| `/api/daemon/activity` | who called which tool, newest calls and the clients table (JSON; [Activity feed](#activity-feed)) |
+| `/api/daemon/events` | the same as a live Server-Sent Events stream, plus status changes |
 | `/api/daemon/update` | check for, and install, a signed update |
 | `/api/daemon/pair-code` | a one-time code for a web page |
 | `/api/daemon/tasks`, `/tasks/save`, `/tasks/set`, `/tasks/remove`, `/tasks/run`, `/tasks/log` | routines |
 | `/api/daemon/connectors`, `/connectors/connect`, `/connectors/disconnect`, `/connectors/remove` | connectors |
 | `/api/browser/hello`, `/api/browser`, `/zod-browser` (WebSocket) | how the Chrome extension finds and joins the daemon ([protocol](https://github.com/zodagent/zod-browser-extension/blob/main/PROTOCOL.md)) |
+
+## Activity feed
+
+So the Zod app can show what is happening on this computer (including what an MCP client such as Claude Code is doing), the daemon keeps the last 500 tool calls **in memory** and a table of who made them. It is lost when the daemon restarts. **It keeps who, which tool, when, ok or not, how long and a short error: never a call's arguments or its result.** It is separate from the numbers-only `observed` block of the status, and nothing reads it to decide or do anything.
+
+Both routes need the admin token, like every `/api/daemon/` route (`Authorization: Bearer <token>`, and an allowed Origin if there is one). A browser's `EventSource` cannot send that header: read the stream with `fetch()` and its body reader.
+
+**Who a call is from (`client`).** An MCP client is named by the `clientInfo.name` / `version` of its `initialize` request (`mcp-client` if it never said). Because `/mcp` is one request per message, the daemon answers `initialize` with an `Mcp-Session-Id` header (as the MCP transport allows) and a client sends it back; `zod-daemon mcp` (stdio) does this by itself, and a client that ignores the header is told apart by the connection it initialised on. Calls from a web page (any request with an `Origin`, so the Zod app in a tab or in the extension's side panel) are `zod-app`. A routine (the `zod-daemon` helper in routines sends `X-Zod-Client: routine` and `X-Zod-Task: <name>`) is `routine`. The label is only for the person to read; it grants nothing, the token does. A step run inside another call (a `run_script` / `browser_batch` / `computer_batch` step, a step of `browser_act` or of a recipe) keeps its parent's label and carries `"via":"script"`; it is recorded when it finishes, so before its parent.
+
+### `GET /api/daemon/activity?since=N&limit=100`
+
+```json
+{
+  "ok": true,
+  "seq": 7,
+  "now": 1798554711271,
+  "items": [
+    {"seq": 2, "t": 1798554711264, "tool": "browser_click", "client": "claude-code", "session": "mcp-7dd9e6a37427", "ok": false, "ms": 42, "error": "no such element"},
+    {"seq": 6, "t": 1798554711270, "tool": "browser_tabs", "client": "claude-code", "session": "mcp-7dd9e6a37427", "via": "script", "ok": true, "ms": 0}
+  ],
+  "clients": [
+    {"id": "mcp-7dd9e6a37427", "name": "claude-code", "version": "2.1.0", "since": 1798554711217, "last": 1798554711270, "calls": 4, "active": true},
+    {"id": "routine:morning", "name": "routine", "version": "", "since": 1798554711268, "last": 1798554711268, "calls": 1, "active": false},
+    {"id": "zod-app", "name": "zod-app", "version": "", "since": 1798554711266, "last": 1798554711266, "calls": 1, "active": false},
+    {"id": "mcp-client", "name": "mcp-client", "version": "", "since": 1798554711265, "last": 1798554711265, "calls": 1, "active": false}
+  ]
+}
+```
+
+- `seq` is the latest sequence number (starts at 1, only goes up, starts again at 0 when the daemon restarts: a client that sees `seq` fall below what it has should reload). `now` is the daemon's clock, unix ms; all times (`t`, `since`, `last`) are unix ms.
+- `items` are the calls newer than `since`, **oldest first**, at most `limit` (default 100, at most 500). With `since` missing or 0 you get the **newest** `limit` calls (a first look); with a later `since` you get the oldest `limit` after it, so following with `since=<last seq you have>` never skips one. The ring holds 500: older calls are gone. `items` is `[]` when there is nothing new.
+- An item: `seq`, `t` (when the call finished), `tool`, `client` (the label above), `session` (the id of the row in `clients`), `ok`, `ms`, `error` (only when `ok` is false: the tool's error on one line, at most 120 characters, with the daemon's tokens and key-like strings taken out; it can still mention part of what was asked, such as an address, so treat it as the person's own data), and `via` (only `"script"`). A call that is still running is not listed yet.
+- `clients` has one row per connection: an MCP session (`id` is its `Mcp-Session-Id`), `zod-app`, `routine:<task>`, `mcp-client` (callers that never said who they are, together). `active` is true when it made a call in the last 60 s; `last` is its last call (or `since` before its first). The newest-active come first; at most 64 rows are kept.
+
+### `GET /api/daemon/events` (Server-Sent Events)
+
+```
+: open
+
+event: status
+data: {"ok":true,"app":"zod-daemon","paused":false,...}        the same JSON as /api/daemon/status
+
+event: activity
+id: 7
+data: {"seq":7,"t":1798554711270,"tool":"browser_batch","client":"claude-code","session":"mcp-7dd9e6a37427","ok":true,"ms":1}
+
+: ping
+```
+
+- `event: activity`: one per finished call (data: an item as above, `id:` is its `seq`).
+- `event: status`: sent once when the stream opens, then whenever the daemon is paused or resumed, a web page pairs, or the extension connects or disconnects.
+- `: ping`: a comment every 20 s so that a quiet stream is not taken for a dead one.
+- A new stream gets only what happens from then on. A reconnecting client sends `Last-Event-ID: <last seq>` (EventSource does this by itself; with `fetch` send the header, or `?since=<seq>`) and is first sent the calls it missed that the ring still holds. A stream that stops reading for 10 s is dropped. Closing the connection frees everything the stream held.
 
 ## The blind controller's model pack
 

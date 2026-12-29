@@ -283,7 +283,13 @@ func (d *Daemon) mcpHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, rpcError(nil, -32700, "parse error"))
 		return
 	}
-	resp := d.handleRPC(r.Context(), m)
+	ctx := withCaller(r.Context(), d.callerFor(r))
+	if m.Method == "initialize" { // the connection says who it is: remember it under a session id the client sends back (Mcp-Session-Id), as the MCP transport allows
+		if id := d.noteInitialize(r, m); id != "" {
+			w.Header().Set(sessionHeader, id)
+		}
+	}
+	resp := d.handleRPC(ctx, m)
 	if resp == nil {
 		w.WriteHeader(http.StatusAccepted)
 		return

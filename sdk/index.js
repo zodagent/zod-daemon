@@ -10,7 +10,7 @@ async function rpc(method, params) {
   if (!url || !token) throw new Error('not run by the Zod daemon: ZOD_DAEMON_URL and ZOD_DAEMON_TOKEN are not set')
   const res = await fetch(`${url}/mcp`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, 'x-zod-client': 'routine', 'x-zod-task': process.env.ZOD_TASK || '' },
     body: JSON.stringify({ jsonrpc: '2.0', id: ++seq, method, params }),
   })
   const msg = await res.json()

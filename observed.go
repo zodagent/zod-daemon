@@ -26,9 +26,18 @@ func msgGroupOff(group string) string {
 // in d.observed. The note is shadow-only (see package observe): nothing reads it to act. A step inside run_script or browser_act counts as a call of its own, next to the call that started it.
 func (d *Daemon) callTool(ctx context.Context, name string, args map[string]any) map[string]any {
 	start := time.Now()
-	res := d.callToolShaped(ctx, name, args)
+	who := callerOf(ctx)
+	inner := who
+	inner.nested = true // a call made while this one runs (a step of a script, of a batch, of browser_act) is a step of it
+	res := d.callToolShaped(withCaller(ctx, inner), name, args)
 	o, why := outcomeOf(res)
-	d.observed.Record(o, why, time.Since(start).Milliseconds())
+	ms := time.Since(start).Milliseconds()
+	d.observed.Record(o, why, ms)
+	ok, errText := o == observe.OK, ""
+	if !ok {
+		errText = d.errorTextOf(res)
+	}
+	d.activity.record(who, name, ok, ms, errText) // who, which tool, how it came out: never the arguments or the answer
 	return res
 }
 

@@ -53,6 +53,9 @@ type Daemon struct {
 
 	conns *connectors // MCP servers this daemon runs for the person (connectors.go)
 
+	activity activityLog  // who called which tool: the feed the Zod app shows (activity.go); no arguments, no results
+	pairings atomic.Int64 // web pages paired since the daemon started; only so the event stream can tell the app that something changed
+
 	observed observe.Log // how its tool calls came out and how many routines wait for a slot: numbers only, shown in the status, read by nothing (shadow-only; see package observe)
 
 	pairMu   sync.Mutex
@@ -91,6 +94,8 @@ func (d *Daemon) handler() http.Handler {
 	mux.HandleFunc("/api/pair", d.guard(false, d.pair))
 	mux.HandleFunc("/api/browser/pair-code", d.guard(false, d.extPairCode))
 	mux.HandleFunc("/api/daemon/status", d.guard(true, func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, d.status()) }))
+	mux.HandleFunc("/api/daemon/activity", d.guard(true, d.activityAPI))
+	mux.HandleFunc("/api/daemon/events", d.guard(true, d.eventsAPI))
 	mux.HandleFunc("/api/daemon/pause", d.guard(true, d.post(func() any { d.paused.Store(true); d.logf("tools paused"); return d.status() })))
 	mux.HandleFunc("/api/daemon/resume", d.guard(true, d.post(func() any { d.paused.Store(false); d.logf("tools resumed"); return d.status() })))
 	mux.HandleFunc("/api/daemon/quit", d.guard(true, d.post(func() any { d.stop(false); return map[string]any{"ok": true, "quitting": true} })))
@@ -224,6 +229,7 @@ func (d *Daemon) pair(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 403, map[string]any{"ok": false, "error": "wrong or expired code: run zod-daemon pair for a new one"})
 		return
 	}
+	d.pairings.Add(1)
 	d.logf("a page paired (origin %s)", r.Header.Get("Origin"))
 	writeJSON(w, 200, map[string]any{"ok": true, "token": d.admin})
 }
