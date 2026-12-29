@@ -263,12 +263,10 @@ func (d *Daemon) runTask(ctx context.Context, t Task, trigger string) Run {
 	if !ok {
 		return skip("the routines runtime is not installed: zod-daemon runtime install")
 	}
-	select {
-	case slots <- struct{}{}:
-		defer func() { <-slots }()
-	case <-ctx.Done():
+	if !d.acquireSlot(ctx) {
 		return skip("cancelled")
 	}
+	defer func() { <-slots }()
 	if err := writeSDK(); err != nil {
 		r.Status, r.Note = "failed", err.Error()
 		return d.record(t, r, started)
