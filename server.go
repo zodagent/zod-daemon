@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -53,6 +54,12 @@ type Daemon struct {
 
 	conns *connectors // MCP servers this daemon runs for the person (connectors.go)
 
+	tokens   pairingStore  // one token per paired browser, revocable (auth.go)
+	guesses  guessLimiter  // wrong pairings, counted per address
+	hub      hubStore      // the hub's files, the source of truth for the app (hubstore.go)
+	sessions sessionStore  // what each MCP client did, kept on disk for the app to show as a chat (sessions.go)
+	savings  savingsLedger // what the cost-saving layer spared the clients (savings.go)
+
 	activity activityLog  // who called which tool: the feed the Zod app shows (activity.go); no arguments, no results
 	pairings atomic.Int64 // web pages paired since the daemon started; only so the event stream can tell the app that something changed
 
@@ -82,7 +89,7 @@ func (d *Daemon) handler() http.Handler {
 		d.mu.Lock()
 		connected := d.current != nil && d.current.hello
 		d.mu.Unlock()
-		writeJSON(w, 200, map[string]any{"ok": true, "app": "zod-bridge", "daemon": true, "version": Version, "enabled": !d.paused.Load(), "connected": connected})
+		writeJSON(w, 200, map[string]any{"ok": true, "app": "zod-bridge", "daemon": true, "version": Version, "enabled": !d.paused.Load(), "connected": connected, "password": passwordSet(), "apiLevel": APILevel, "os": runtime.GOOS, "arch": runtime.GOARCH})
 	}))
 	mux.HandleFunc("/api/browser", d.guard(false, func(w http.ResponseWriter, r *http.Request) {
 		if d.exposed && !d.isAdmin(r) { // on a network the pairing token is not given to whoever asks
@@ -96,6 +103,14 @@ func (d *Daemon) handler() http.Handler {
 	mux.HandleFunc("/api/daemon/status", d.guard(true, func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, d.status()) }))
 	mux.HandleFunc("/api/daemon/activity", d.guard(true, d.activityAPI))
 	mux.HandleFunc("/api/daemon/events", d.guard(true, d.eventsAPI))
+	mux.HandleFunc("/api/daemon/extension/install", d.guard(true, d.extensionInstallAPI))
+	mux.HandleFunc("/api/daemon/password", d.guard(true, d.passwordAPI))
+	mux.HandleFunc("/api/daemon/pairings", d.guard(true, d.pairingsAPI))
+	mux.HandleFunc("/api/daemon/pairings/", d.guard(true, d.pairingsAPI))
+	mux.HandleFunc("/api/daemon/hub/", d.guard(true, d.hubAPI))
+	mux.HandleFunc("/api/daemon/sessions", d.guard(true, d.sessionsAPI))
+	mux.HandleFunc("/api/daemon/sessions/", d.guard(true, d.sessionsAPI))
+	mux.HandleFunc("/api/daemon/savings", d.guard(true, d.savingsAPI))
 	mux.HandleFunc("/api/daemon/pause", d.guard(true, d.post(func() any { d.paused.Store(true); d.logf("tools paused"); return d.status() })))
 	mux.HandleFunc("/api/daemon/resume", d.guard(true, d.post(func() any { d.paused.Store(false); d.logf("tools resumed"); return d.status() })))
 	mux.HandleFunc("/api/daemon/quit", d.guard(true, d.post(func() any { d.stop(false); return map[string]any{"ok": true, "quitting": true} })))
@@ -144,6 +159,7 @@ func (d *Daemon) status() map[string]any {
 		"ok": true, "app": "zod-daemon", "version": Version, "port": d.port, "paused": d.paused.Load(),
 		"uptimeSeconds": int(time.Since(d.started).Seconds()), "extension": ext, "tools": len(allTools()), "tasks": len(loadTasks()), "access": map[string]any{"browser": true, "files": d.groupOn("files"), "shell": d.groupOn("shell"), "pairing": d.groupOn("pairing")},
 		"autoUpdate": autoUpdateOn(d.exposed), "extensionVersion": extVersion(),
+		"apiLevel": APILevel, "os": runtime.GOOS, "arch": runtime.GOARCH, "password": passwordSet(), "exposed": d.exposed, "pairedBrowsers": len(d.tokens.all()), "extensionPath": extPathIfInstalled(), "mcpClients": d.mcpClientCount(), "sessions": d.sessions.count(), "recording": recording(d.exposed), "savings": d.savings.snapshot(),
 		"observed": d.observed.Snapshot(), // numbers about its own work; shadow-only, nothing acts on them (package observe)
 	}
 }
@@ -151,7 +167,7 @@ func (d *Daemon) status() map[string]any {
 func (d *Daemon) isAdmin(r *http.Request) bool {
 	h := r.Header.Get("Authorization")
 	t := strings.TrimSpace(strings.TrimPrefix(h, "Bearer "))
-	return t != "" && subtle.ConstantTimeCompare([]byte(t), []byte(d.admin)) == 1
+	return t != "" && (subtle.ConstantTimeCompare([]byte(t), []byte(d.admin)) == 1 || d.tokens.valid(t))
 }
 
 // guard enforces the Origin rule (only the extension, no Origin, or an allowed page such as the PWA) and, for admin routes, the bearer token.
@@ -163,10 +179,13 @@ func (d *Daemon) guard(admin bool, next http.HandlerFunc) http.HandlerFunc {
 			http.Error(w, "this page is not allowed to use the Zod daemon (zod-daemon origin add <address>)", http.StatusForbidden)
 			return
 		}
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
 		if origin != "" && !strings.HasPrefix(origin, "chrome-extension://") {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
-			w.Header().Set("Access-Control-Allow-Headers", "authorization, content-type, mcp-session-id")
+			w.Header().Set("Access-Control-Allow-Headers", "authorization, content-type, mcp-session-id, last-event-id")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 			w.Header().Set("Access-Control-Allow-Private-Network", "true")
 		}
@@ -207,31 +226,6 @@ func (d *Daemon) newPairCode() string {
 	d.pairCode = strings.ToUpper(randomHex(4))
 	d.pairExp = time.Now().Add(5 * time.Minute)
 	return d.pairCode
-}
-
-// pair swaps a one-time code, typed by the person from `zod-daemon pair`, for the admin token. Only an allowed origin may ask.
-func (d *Daemon) pair(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeJSON(w, 405, map[string]any{"ok": false, "error": "use POST"})
-		return
-	}
-	var body struct {
-		Code string `json:"code"`
-	}
-	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&body)
-	d.pairMu.Lock()
-	ok := d.pairCode != "" && time.Now().Before(d.pairExp) && subtle.ConstantTimeCompare([]byte(strings.ToUpper(strings.TrimSpace(body.Code))), []byte(d.pairCode)) == 1
-	if ok {
-		d.pairCode = ""
-	}
-	d.pairMu.Unlock()
-	if !ok {
-		writeJSON(w, 403, map[string]any{"ok": false, "error": "wrong or expired code: run zod-daemon pair for a new one"})
-		return
-	}
-	d.pairings.Add(1)
-	d.logf("a page paired (origin %s)", r.Header.Get("Origin"))
-	writeJSON(w, 200, map[string]any{"ok": true, "token": d.admin})
 }
 
 // extPairCode gives the connected Chrome extension a one-time pairing code for the web app, so the app in the extension's side panel pairs by itself and

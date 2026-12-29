@@ -29,7 +29,17 @@ func (d *Daemon) callTool(ctx context.Context, name string, args map[string]any)
 	who := callerOf(ctx)
 	inner := who
 	inner.nested = true // a call made while this one runs (a step of a script, of a batch, of browser_act) is a step of it
-	res := d.callToolShaped(withCaller(ctx, inner), name, args)
+	var res map[string]any
+	var sv saved
+	if !who.nested { // the cost-saving layer (savings.go) works on what a client asked for, not on the steps a script runs inside it
+		res, sv = d.shortcut(who, name, args)
+	}
+	if res == nil {
+		res = d.callToolShaped(withCaller(ctx, inner), name, args)
+		if !who.nested {
+			sv = d.shape(who, name, args, res)
+		}
+	}
 	o, why := outcomeOf(res)
 	ms := time.Since(start).Milliseconds()
 	d.observed.Record(o, why, ms)
@@ -38,6 +48,10 @@ func (d *Daemon) callTool(ctx context.Context, name string, args map[string]any)
 		errText = d.errorTextOf(res)
 	}
 	d.activity.record(who, name, ok, ms, errText) // who, which tool, how it came out: never the arguments or the answer
+	if !who.nested {
+		d.savings.count(name, sv)
+		d.sessions.record(who, callRecord{T: time.Now().UnixMilli(), Tool: name, Args: keptArgs(args), Result: d.keptResult(res), OK: ok, Ms: ms, Error: errText, Raw: sv.Raw, Sent: sv.Sent, How: sv.How}, d.exposed)
+	}
 	return res
 }
 

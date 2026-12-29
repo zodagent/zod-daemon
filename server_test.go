@@ -125,8 +125,10 @@ func TestPairingForAllowedPage(t *testing.T) {
 	}
 	code := d.newPairCode()
 	_, out := do(t, "POST", srv.URL+"/api/pair", "", "https://app.example", `{"code":"`+strings.ToLower(code)+`"}`)
-	if out["token"] != d.admin {
-		t.Fatalf("pairing did not hand out the token: %v", out)
+	if tok, _ := out["token"].(string); tok == "" || tok == d.admin { // a browser gets its own token, never the admin one
+		t.Fatalf("pairing did not hand out a token of its own: %v", out)
+	} else if c, _ := do(t, "GET", srv.URL+"/api/daemon/status", tok, "", ""); c != 200 {
+		t.Fatalf("the token it handed out does not work: %d", c)
 	}
 	if c, _ := do(t, "POST", srv.URL+"/api/pair", "", "https://app.example", `{"code":"`+code+`"}`); c != 403 {
 		t.Fatalf("a code must work once: %d", c)
@@ -159,7 +161,7 @@ func TestMCPToolsThroughTheExtensionAndPause(t *testing.T) {
 	})
 	r = mcp(t, srv, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"browser_tabs","arguments":{}}}`)
 	text := r["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
-	if !strings.Contains(text, `"title": "Zod"`) {
+	if !strings.Contains(text, `"title":"Zod"`) { // answers are compact JSON (savings.go)
 		t.Fatalf("the tab list did not come back: %s", text)
 	}
 	r = mcp(t, srv, `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"browser_click","arguments":{"ref":1}}}`)
@@ -283,7 +285,7 @@ func TestExtensionGetsAPairingCodeForTheWebApp(t *testing.T) {
 		t.Fatalf("the extension must get a code: %d %v", code, out)
 	}
 	_, paired := do(t, "POST", srv.URL+"/api/pair", "", "https://app.example", `{"code":"`+out["code"].(string)+`"}`)
-	if paired["token"] != d.admin {
+	if tok, _ := paired["token"].(string); tok == "" || tok == d.admin {
 		t.Fatalf("the code did not pair the page: %v", paired)
 	}
 	if c, _ := do(t, "POST", srv.URL+"/api/pair", "", "https://app.example", `{"code":"`+out["code"].(string)+`"}`); c != 403 {

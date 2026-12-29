@@ -42,7 +42,10 @@ const help = `zod-daemon ` + "%s" + ` : tools, an MCP server and a control API f
   zod-daemon update [--check]          check for a newer daemon and install it (signed releases only)
   zod-daemon autoupdate [on|off]       whether the daemon and its extension copy update themselves
   zod-daemon extension install|update|status|path|open   the Chrome extension: download it, open Chrome at it, keep it current
-  zod-daemon access [files|shell|computer|pairing on|off]   whether the daemon's file, shell and computer (screen, mouse, keyboard) tools are on, and whether the extension may pair the web app by itself
+  zod-daemon password set|clear|status   a password the web app can pair with (from another computer too); stored as a PBKDF2 hash
+  zod-daemon pairings [list|revoke <id>|--all]   the browsers paired with this daemon, one token each
+  zod-daemon sessions [list|clear]   what MCP clients did through this daemon, and what the cost-saving layer spared them
+  zod-daemon access [files|shell|computer|pairing|sessions on|off]   whether the daemon's file, shell and computer (screen, mouse, keyboard) tools are on, and whether the extension may pair the web app by itself
   zod-daemon runtime install|use|status|remove   the JavaScript runtime (Bun) that runs routines
   zod-daemon task add|list|run|logs|enable|disable|remove   routines the daemon runs on a schedule
   zod-daemon model status|install|remove|auto   the blind controller's model pack: download it, check it, keep it (it is only ever kept and checked, never acted on)
@@ -102,6 +105,12 @@ func main() {
 		err = cliRuntime(args)
 	case "access":
 		err = cliAccess(args)
+	case "password":
+		err = cliPassword(args)
+	case "pairings":
+		err = cliPairings(args)
+	case "sessions":
+		err = cliSessions(args)
 	case "update":
 		err = cliUpdate(args)
 	case "autoupdate":
@@ -169,7 +178,10 @@ func serve() error {
 	d.port = port
 	d.exposed = !isLoopback(host)
 	if d.exposed {
-		lg.Printf("WARNING: listening on %s, beyond this computer. Everything needs the admin token; put TLS in front of it (a reverse proxy).", host)
+		lg.Printf("WARNING: listening on %s, beyond this computer. Everything needs a token; put TLS in front of it (a reverse proxy or a tunnel): a browser will not call a plain http address from the web app.", host)
+		if !passwordSet() {
+			lg.Printf("WARNING: no password is set. Without one a browser can only pair with a one-time code that needs a command on this computer. Set one with: zod-daemon password set")
+		}
 		for _, g := range []string{"files", "shell"} {
 			if d.groupOn(g) {
 				lg.Printf("WARNING: %s access is ON while listening beyond this computer: anyone with the admin token can use it. Switch off with: zod-daemon access %s off", g, g)

@@ -31,6 +31,8 @@ func accessOn(group string, exposed bool) bool {
 		env, set = "ZOD_DAEMON_COMPUTER", cfg.Computer
 	case "pairing":
 		env, set = "ZOD_DAEMON_PAIRING", cfg.Pairing
+	case "sessions":
+		env, set = "ZOD_DAEMON_SESSIONS", cfg.Sessions
 	default:
 		return true
 	}
@@ -46,7 +48,7 @@ func accessOn(group string, exposed bool) bool {
 func (d *Daemon) groupOn(group string) bool { return accessOn(group, d.exposed) }
 
 // accessGroups are the switches `zod-daemon access` knows, in the order it shows them.
-var accessGroups = []string{"files", "shell", "computer", "pairing"}
+var accessGroups = []string{"files", "shell", "computer", "pairing", "sessions"}
 
 // configSwitch is the place in config.json that holds a switch.
 func configSwitch(cfg *Config, group string) **bool {
@@ -59,6 +61,8 @@ func configSwitch(cfg *Config, group string) **bool {
 		return &cfg.Computer
 	case "pairing":
 		return &cfg.Pairing
+	case "sessions":
+		return &cfg.Sessions
 	}
 	return nil
 }
@@ -75,13 +79,14 @@ func cliAccess(a []string) error {
 			}
 			fmt.Printf("%-8s %-3s (%s)\n", g, map[bool]string{true: "on", false: "off"}[accessOn(g, exposed)], how)
 		}
-		fmt.Println("Change: zod-daemon access files|shell|computer|pairing on|off   (the environment ZOD_DAEMON_FILES / _SHELL / _COMPUTER / _PAIRING overrides it)")
+		fmt.Println("Change: zod-daemon access files|shell|computer|pairing|sessions on|off   (the environment ZOD_DAEMON_FILES / _SHELL / _COMPUTER / _PAIRING overrides it)")
 		fmt.Println("computer: the whole screen, the mouse and the keyboard (any app, not just Chrome); the first screenshot on Wayland may ask the person once")
+		fmt.Println("sessions: keep a record of what each MCP client did (the tool, a short copy of its arguments and answer) so the web app can show it as a chat; zod-daemon sessions clear removes it")
 		fmt.Println("pairing: the Chrome extension may ask for a code to pair the web app by itself (on a shared computer, switch it off: zod-daemon pair still works)")
 		return nil
 	}
 	if len(a) != 2 || configSwitch(&cfg, a[0]) == nil || (a[1] != "on" && a[1] != "off") {
-		return fmt.Errorf("usage: zod-daemon access [files|shell|computer|pairing on|off]")
+		return fmt.Errorf("usage: zod-daemon access [files|shell|computer|pairing|sessions on|off]")
 	}
 	v := a[1] == "on"
 	*configSwitch(&cfg, a[0]) = &v

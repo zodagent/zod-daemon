@@ -324,7 +324,7 @@ func fsDelete(_ *Daemon, _ context.Context, a map[string]any) (any, error) {
 var localTools = []tool{
 	{Name: "fs_list", Group: "files", Spec: "path:s? depth:n?", Desc: "List a folder on this computer (default: the home folder). depth up to 6 goes into subfolders. Paths: ~ is home, a relative path is relative to home.", Local: fsList},
 	{Name: "fs_stat", Group: "files", Spec: "path:s", Desc: "Whether a file or folder exists, its type, size and modified time.", Local: fsStat},
-	{Name: "fs_read", Group: "files", Spec: "path:s offset:n? limit:n? encoding:s?", Desc: "Read a file on this computer: text (utf8) or base64 for binary; limit in bytes (default 1 MB, at most 16 MB) with offset to read on.", Local: fsRead},
+	{Name: "fs_read", Group: "files", Spec: "path:s offset:n? limit:n? encoding:s? fresh:b?", Desc: "Read a file on this computer: text (utf8) or base64 for binary; limit in bytes (default 1 MB, at most 16 MB) with offset to read on. A file you read a moment ago that has not changed is not sent again (a short note says so); fresh: true sends it anyway.", Local: fsRead},
 	{Name: "fs_write", Group: "files", Spec: "path:s content:s encoding:s? append:b? createDirs:b?", Desc: "Write a file on this computer (replaces it, or append: true adds to the end). Parent folders are created. encoding utf8 or base64.", Local: fsWrite},
 	{Name: "fs_mkdir", Group: "files", Spec: "path:s", Desc: "Make a folder, with its parents.", Local: fsMkdir},
 	{Name: "fs_move", Group: "files", Spec: "from:s to:s overwrite:b?", Desc: "Move or rename a file or folder.", Local: fsMove},

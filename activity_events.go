@@ -31,7 +31,7 @@ func (d *Daemon) statusSignature() string {
 	if d.current != nil && d.current.hello {
 		ext = d.current.name + "/" + d.current.ver
 	}
-	return fmt.Sprintf("%v|%d|%s", d.paused.Load(), d.pairings.Load(), ext)
+	return fmt.Sprintf("%v|%d|%s|%d", d.paused.Load(), d.pairings.Load(), ext, d.sessions.shape.Load())
 }
 
 func (d *Daemon) eventsAPI(w http.ResponseWriter, r *http.Request) {
@@ -73,6 +73,19 @@ func (d *Daemon) eventsAPI(w http.ResponseWriter, r *http.Request) {
 	if !send(": open\n\n") || !status() {
 		return
 	}
+	storeRev := int64(0)
+	_, storeRev = d.hub.changesSince(1 << 62) // a new stream is told of changes from now on; a client that reconnects reads the index again
+	flushStore := func() bool {
+		changes, latest := d.hub.changesSince(storeRev)
+		for _, c := range changes {
+			b, _ := json.Marshal(c)
+			if !send("event: store\ndata: %s\n\n", b) {
+				return false
+			}
+		}
+		storeRev = latest
+		return true
+	}
 	flush := func() bool {
 		for {
 			_, items := d.activity.since(last, 100)
@@ -91,6 +104,7 @@ func (d *Daemon) eventsAPI(w http.ResponseWriter, r *http.Request) {
 	if !flush() {
 		return
 	}
+	scans := 0
 	check := time.NewTicker(sseCheckEvery)
 	defer check.Stop()
 	ping := time.NewTicker(ssePingEvery)
@@ -106,6 +120,12 @@ func (d *Daemon) eventsAPI(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case <-check.C:
+			if scans++; scans%10 == 0 { // every 5 s: a file changed outside this program (an editor, a sync tool) becomes a store event
+				d.hub.index()
+			}
+			if !flushStore() {
+				return
+			}
 			if s := d.statusSignature(); s != sig {
 				sig = s
 				if !status() {

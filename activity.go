@@ -311,7 +311,16 @@ func (d *Daemon) callerFor(r *http.Request) caller {
 	case h == labelApp, r.Header.Get("Origin") != "":
 		return caller{session: labelApp, name: labelApp}
 	}
-	return d.activity.resolve(r.Header.Get(sessionHeader), r.RemoteAddr)
+	id := r.Header.Get(sessionHeader)
+	if c := d.activity.resolve(id, r.RemoteAddr); c.session != labelMCP || id == "" {
+		return c
+	}
+	// a client that connected before this daemon started again still sends its old session id: the record on disk says who it is, and the activity table learns it again
+	if h := d.sessions.lookup(id); h != nil {
+		d.activity.adopt(id, h.Client, h.Version, r.RemoteAddr)
+		return caller{session: id, name: h.Client, version: h.Version}
+	}
+	return caller{session: labelMCP, name: labelMCP}
 }
 
 // noteInitialize reads who an MCP client says it is from its initialize request, registers the connection and returns its session id ("" when the request is not from an MCP client).
@@ -326,7 +335,9 @@ func (d *Daemon) noteInitialize(r *http.Request, m rpcRequest) string {
 		} `json:"clientInfo"`
 	}
 	_ = json.Unmarshal(m.Params, &p)
-	return d.activity.open(p.ClientInfo.Name, p.ClientInfo.Version, r.RemoteAddr)
+	id := d.activity.open(p.ClientInfo.Name, p.ClientInfo.Version, r.RemoteAddr)
+	d.sessions.open(id, p.ClientInfo.Name, p.ClientInfo.Version, d.exposed)
+	return id
 }
 
 // ── GET /api/daemon/activity ────────────────────────────────────────────────────────────
@@ -345,4 +356,26 @@ func queryInt(r *http.Request, key string, def int64) int64 {
 		return v
 	}
 	return def
+}
+
+// mcpClientCount is how many MCP clients have connected since the daemon started (the app's setup screen ticks "use it from Claude Code" when there is one).
+func (d *Daemon) mcpClientCount() int {
+	n := 0
+	for _, c := range d.activity.clients() {
+		if strings.HasPrefix(c.ID, "mcp-") {
+			n++
+		}
+	}
+	return n
+}
+
+// adopt puts a connection that was known before a restart back in the clients table under its old id.
+func (a *activityLog) adopt(id, name, version, addr string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.sessions[id] != nil {
+		return
+	}
+	now := a.clock()
+	a.touch(&activitySession{id: id, name: clipLabel(orStr(name, labelMCP)), version: clipLabel(version), addr: addr, since: now, last: now})
 }

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -299,4 +300,35 @@ func guideInstall() error {
 	}
 	fmt.Println("That is the only step Chrome keeps for you. From then on the daemon keeps this folder current and the extension reloads itself.")
 	return nil
+}
+
+// POST /api/daemon/extension/install: what `zod-daemon extension install` does, for the web app's setup screen: download the extension into the daemon's folder if it is not there yet, open Chrome
+// at its extensions page and put the folder's path on the clipboard. The two clicks Chrome keeps (Developer mode, Load unpacked) stay the person's.
+func (d *Daemon) extensionInstallAPI(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, 405, map[string]any{"ok": false, "error": "use POST"})
+		return
+	}
+	if extVersion() == "" {
+		rel, err := latestRelease(repoExtension)
+		if err != nil {
+			writeJSON(w, 502, map[string]any{"ok": false, "error": "could not look up the extension: " + err.Error()})
+			return
+		}
+		if _, err := installExtension(rel); err != nil {
+			writeJSON(w, 502, map[string]any{"ok": false, "error": "could not download the extension: " + err.Error()})
+			return
+		}
+	}
+	opened := openExtensionsPage()
+	copied := copyToClipboard(extDir())
+	writeJSON(w, 200, map[string]any{"ok": true, "version": extVersion(), "path": extDir(), "opened": opened, "copied": copied})
+}
+
+// extPathIfInstalled is the managed extension folder, or "" when it has not been downloaded.
+func extPathIfInstalled() string {
+	if extVersion() == "" {
+		return ""
+	}
+	return extDir()
 }

@@ -14,6 +14,10 @@ import (
 // Version is set at build time: -ldflags "-X main.Version=0.1.0".
 var Version = "0.1.0-dev"
 
+// APILevel is the version of the control API the Zod app talks to. It goes up when the app may rely on something new: 3 added the password endpoint (POST /api/daemon/password) and `password` in the hello answer; 2 added the session records (/api/daemon/sessions), the savings
+// counters (/api/daemon/savings), and the operating system and processor in the status. The app compares it with what it needs and says "update the daemon" when it is behind.
+const APILevel = 3
+
 // dataDir holds the daemon's own files: admin token, state, log, config.
 // ZOD_DAEMON_DIR overrides it (tests and throwaway runs use that).
 func dataDir() string {
@@ -78,6 +82,8 @@ type Config struct {
 	// Pairing lets the connected Chrome extension ask for a pairing code for the web app by itself (the app in the extension's side panel then pairs with
 	// nothing typed). Unset: on for a daemon on this computer only. Off it, `zod-daemon pair` and `zod-daemon open` are the only ways to pair.
 	Pairing *bool `json:"pairing,omitempty"`
+	// Sessions keeps a record of what each MCP client did (sessions.go), for the app to show. Unset: on for a daemon on this computer only.
+	Sessions *bool `json:"sessions,omitempty"`
 	// ModelAutoUpdate lets the daemon fetch the blind controller's model pack by itself (a few minutes after it starts, then at most once a day) and keep it current.
 	// Always OFF unless set here (or by ZOD_DAEMON_MODEL_AUTOUPDATE): the daemon contacts nothing for the model until the person asks, by `zod-daemon model install` or by this switch.
 	ModelAutoUpdate *bool `json:"modelAutoUpdate,omitempty"`

@@ -163,7 +163,7 @@ func parseSearch(page string, n int) []map[string]string {
 
 func init() {
 	localTools = append(localTools,
-		tool{Name: "web_fetch", Group: "web", Spec: "url:s maxChars:n?", Desc: "Read a web page as plain text (title and text, up to maxChars, default 20000). Public addresses only.", Local: webFetch},
-		tool{Name: "web_search", Group: "web", Spec: "query:s limit:n?", Desc: "Search the web (DuckDuckGo): titles, addresses and snippets. Then use web_fetch on the one that looks right.", Local: webSearch},
+		tool{Name: "web_fetch", Group: "web", Spec: "url:s maxChars:n? fresh:b?", Desc: "Read a web page as plain text (title and text, up to maxChars, default 20000). Public addresses only. The same request within 90 seconds is answered from the first; fresh: true asks the web again.", Local: webFetch},
+		tool{Name: "web_search", Group: "web", Spec: "query:s limit:n? fresh:b?", Desc: "Search the web (DuckDuckGo): titles, addresses and snippets. Then use web_fetch on the one that looks right. The same search within 90 seconds is answered from the first; fresh: true asks again.", Local: webSearch},
 	)
 }
