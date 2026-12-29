@@ -44,6 +44,7 @@ const help = `zod-daemon ` + "%s" + ` : tools, an MCP server and a control API f
   zod-daemon access [files|shell|computer|pairing on|off]   whether the daemon's file, shell and computer (screen, mouse, keyboard) tools are on, and whether the extension may pair the web app by itself
   zod-daemon runtime install|use|status|remove   the JavaScript runtime (Bun) that runs routines
   zod-daemon task add|list|run|logs|enable|disable|remove   routines the daemon runs on a schedule
+  zod-daemon model status|install|remove|auto   the blind controller's model pack: download it, check it, keep it (it is only ever kept and checked, never acted on)
   zod-daemon serve              run in the foreground (what services use)
   zod-daemon version
 
@@ -108,6 +109,8 @@ func main() {
 		err = cliExtension(args)
 	case "task":
 		err = cliTask(args)
+	case "model":
+		err = cliModel(args)
 	case "version", "--version", "-v":
 		fmt.Println(Version)
 	case "help", "--help", "-h":
@@ -180,6 +183,7 @@ func serve() error {
 	go func() { errc <- srv.Serve(ln) }()
 	go d.scheduler(d.quit)
 	go d.updateLoop(d.quit)
+	go d.modelLoop(d.quit)
 	d.startConnectors()
 	cleanOldExe()
 	sig := make(chan os.Signal, 1)

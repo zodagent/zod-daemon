@@ -1,0 +1,17 @@
+{
+  "format": "zod-model-manifest/1",
+  "name": "blind-controller",
+  "latest": "1.0.0",
+  "packs": {
+    "1.0.0": {
+      "file": "packs/blind-controller-1.0.0.pack.json",
+      "sha256": "6003b1499a49d9d78a9fc174f9cc39fe1220b1fef67a8d7e039725cc24ddd28e",
+      "bytes": 48724,
+      "mode": "shadow-only",
+      "protocolHash": "89507751b5f8e768b88052680484e731ace3ded2b9d5611a0957899ccec3ef23",
+      "weightsSha256": "c92ab19862dedf23409db00f91a34d31295d735b39142a2f0f3556d8ea6add70",
+      "weights": 931,
+      "ops": 16
+    }
+  }
+}

@@ -98,6 +98,7 @@ zod-daemon origin add|remove|list     which web pages may call the control API
 zod-daemon token                      the admin token, for scripts and MCP clients
 zod-daemon runtime install|use|status|remove   the JavaScript runtime (Bun) for routines
 zod-daemon task add|list|run|logs|enable|disable|remove   routines on a schedule
+zod-daemon model status [--json]|install|remove|auto [on|off]   the blind controller's model pack (unreleased, see below)
 zod-daemon access [files|shell|computer|pairing on|off]  the file, shell and computer tools, and self-pairing: show or switch
 zod-daemon tools                      the tools it offers
 zod-daemon status --check             exits 1 when it is not running (container health checks)
@@ -282,6 +283,27 @@ Everything the command line does goes through a local HTTP API on the daemon's p
 | `/api/daemon/connectors`, `/connectors/connect`, `/connectors/disconnect`, `/connectors/remove` | connectors |
 | `/api/browser/hello`, `/api/browser`, `/zod-browser` (WebSocket) | how the Chrome extension finds and joins the daemon ([protocol](https://github.com/zodagent/zod-browser-extension/blob/main/PROTOCOL.md)) |
 
+## The blind controller's model pack
+
+> **Not in a release yet.** This section describes the `blind-model-pack` branch. The released 0.8.3 does not have the `model` command.
+
+The [blind controller](https://github.com/zodagent/zod-blind-controller) is a 931-weight network that proposes the next order for an agent harness (which tool, model or agent to use on which objective, or to wait, check or finish). It is published as a **model pack**: one JSON data file, never code, specified in that repository's [`MODEL_PACK.md`](https://github.com/zodagent/zod-blind-controller/blob/main/MODEL_PACK.md). The daemon downloads it, checks it and keeps it in its own folder (`models/`). The code is the `modelpack` package (Go standard library only).
+
+```bash
+zod-daemon model install     # download, check and install the latest pack; says which step failed if one does
+zod-daemon model status      # what is installed, whether it still checks out, how the last attempt went (--json for scripts)
+zod-daemon model remove      # delete it
+zod-daemon model auto on     # let a running daemon fetch and update it by itself (off by default)
+```
+
+- **Shadow only, always.** The daemon treats every pack as shadow-only, whatever the pack says about itself (`status.mode: "promoted"` is information, not permission), and nothing in the daemon lets it act. **Nothing runs the model yet**: the daemon keeps it and checks it, and does not build its 48 inputs. Running a pack makes no network call, and nothing the controller sees is logged or sent.
+- **The steps, in order:** *download* (the manifest is refused above 100 KB, the pack above 2,000,000 bytes; https only, plain http only for this computer; a redirect may not leave the host), *manifest* (the file path must be exactly `packs/<name>.pack.json`: no `../`, no other address), *verify* (the file's SHA-256 against the manifest's), *validate* (shape, sizes, finite bounded weights, status, the weights' hash and the protocol hash against this daemon's own protocol table), *self-test* (the pack's 24 conformance vectors through this daemon's own forward pass: every logit within 1e-9, the same order), *install* (written next to the old file and renamed over it). Any failure leaves what was installed as it was.
+- **Checked again every time it is loaded**, so a stored file that was damaged or edited is ignored and says so (`model install` repairs it).
+- **Retries.** After a failed attempt the daemon makes no automatic new attempt for 30 minutes (the record is kept on disk, so a restart does not reset it). Asking by hand with `model install` is never held back.
+- **The background check is off.** Nothing is contacted for the model until you ask. `zod-daemon model auto on` (or `"modelAutoUpdate": true` in `config.json`, or `ZOD_DAEMON_MODEL_AUTOUPDATE=1`, which wins over the file) lets a running daemon look a few minutes after it starts and then at most once a day, and only while it is not paused.
+- **Where it comes from.** `https://raw.githubusercontent.com/zodagent/zod-blind-controller/main/model/` by default. `ZOD_DAEMON_MODEL_URL` or `"modelUrl"` in `config.json` points it at another folder that holds `manifest.json` (a mirror, or a local server for tests).
+- **What this does not protect against.** There is no signature: the SHA-256 in the manifest guards against a damaged download, not against someone who can change both the manifest and the pack in the repository (the specification says the same, section 7). Because a pack only holds numbers that are checked against a fixed shape, the worst a malicious one can do is make wrong proposals, which nothing acts on.
+
 ## Run it in Docker (servers and deployments)
 
 ```bash
@@ -309,6 +331,7 @@ docker exec zod-daemon zod-daemon status            # the CLI works inside the c
 | `ZOD_DAEMON_BUN` | the Bun to run routines with |
 | `ZOD_DAEMON_NO_EXTENSION` | `1`: the installers do not install the extension |
 | `ZOD_DAEMON_NO_CLAUDE` | `1`: the installers do not register the daemon with Claude Code |
+| `ZOD_DAEMON_MODEL_URL`, `ZOD_DAEMON_MODEL_AUTOUPDATE` | the model pack's source and background check (unreleased) |
 
 ## How it is safe
 
@@ -358,11 +381,13 @@ go test ./...
 | `selfupdate.go`, `release.go`, `cli_update.go`, `tools/sign` | signed self-update and the signing tool |
 | `extension.go` | downloading and keeping the Chrome extension current |
 | `autostart.go`, `detach_*.go`, `procgroup_*.go` | start at login, run in the background, stop a process and everything it started |
+| `modelpack/`, `cli_model.go` | the blind controller's model pack (unreleased) |
 | `install.sh`, `install.ps1`, `Dockerfile`, `docker-compose.yml` | the installers and the container |
 
 ## Not done yet
 
 - **Managing routines from the Zod app.** The command line and the control API (`/api/daemon/tasks`) have them; the app's Settings do not show them yet.
+- **Running the blind controller.** The model pack is downloaded, checked and kept (above), but nothing builds its 48 inputs from the daemon or runs it, and it may never act.
 - **A real terminal (PTY).** Commands run without a TTY. Not built.
 - **macOS and Windows:** built, not run. Autostart uses a LaunchAgent (macOS) and the per-user Run key (Windows) in each system's documented format, untested. The binaries are unsigned: expect a Gatekeeper or SmartScreen warning.
 - **Signed installers.** The install scripts check `checksums.txt` from the same release (a bad download), not the signature (the daemon's own updates do). Whoever holds the signing key can publish updates every daemon will accept.
