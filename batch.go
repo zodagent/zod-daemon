@@ -49,8 +49,8 @@ func browserTool(name string) (tool, bool) {
 	return tool{}, false
 }
 
-// callTool is the one door every call goes through (MCP and the control API): it prepares the arguments, runs the tool, and shapes the answer.
-func (d *Daemon) callTool(ctx context.Context, name string, args map[string]any) map[string]any {
+// callToolShaped prepares the arguments, runs the tool, and shapes the answer. Callers use callTool (observed.go), which is this plus a note of how the call came out.
+func (d *Daemon) callToolShaped(ctx context.Context, name string, args map[string]any) map[string]any {
 	t, ok := toolByName(name)
 	if !ok || d.paused.Load() || !d.groupOn(t.Group) {
 		return d.callToolCore(ctx, name, args) // it says why not

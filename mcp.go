@@ -200,13 +200,13 @@ func (d *Daemon) callToolCore(ctx context.Context, name string, args map[string]
 				return r
 			}
 		}
-		return textOut(map[string]any{"error": "no tool " + name}, true)
+		return textOut(map[string]any{"error": msgNoToolPrefix + name}, true)
 	}
 	if d.paused.Load() {
-		return textOut(map[string]any{"error": "the Zod daemon is paused: tools are off (zod-daemon resume)"}, true)
+		return textOut(map[string]any{"error": msgPaused}, true)
 	}
 	if !d.groupOn(t.Group) {
-		return textOut(map[string]any{"error": "access to " + t.Group + " is switched off on this daemon (on this computer: zod-daemon access " + t.Group + " on)"}, true)
+		return textOut(map[string]any{"error": msgGroupOff(t.Group)}, true)
 	}
 	if t.Local != nil {
 		v, err := t.Local(d, ctx, args)

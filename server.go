@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/zodagent/zod-daemon/observe"
 )
 
 const notConnected = "Chrome is not connected. Install the Zod Browser extension (https://github.com/zodagent/zod-browser-extension/releases/latest), keep Chrome open, and it pairs with this daemon by itself within a few seconds."
@@ -51,6 +52,8 @@ type Daemon struct {
 	waiting map[int64]chan result
 
 	conns *connectors // MCP servers this daemon runs for the person (connectors.go)
+
+	observed observe.Log // how its tool calls came out and how many routines wait for a slot: numbers only, shown in the status, read by nothing (shadow-only; see package observe)
 
 	pairMu   sync.Mutex
 	pairCode string
@@ -136,6 +139,7 @@ func (d *Daemon) status() map[string]any {
 		"ok": true, "app": "zod-daemon", "version": Version, "port": d.port, "paused": d.paused.Load(),
 		"uptimeSeconds": int(time.Since(d.started).Seconds()), "extension": ext, "tools": len(allTools()), "tasks": len(loadTasks()), "access": map[string]any{"browser": true, "files": d.groupOn("files"), "shell": d.groupOn("shell"), "pairing": d.groupOn("pairing")},
 		"autoUpdate": autoUpdateOn(d.exposed), "extensionVersion": extVersion(),
+		"observed": d.observed.Snapshot(), // numbers about its own work; shadow-only, nothing acts on them (package observe)
 	}
 }
 

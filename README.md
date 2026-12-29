@@ -285,7 +285,7 @@ Everything the command line does goes through a local HTTP API on the daemon's p
 
 ## The blind controller's model pack
 
-> **Not in a release yet.** This section describes the `blind-model-pack` branch. The released 0.8.3 does not have the `model` command.
+> **On `main`, not in a tagged release yet.** The latest release when this was written, v0.8.3, does not have the `model` command.
 
 The [blind controller](https://github.com/zodagent/zod-blind-controller) is a 931-weight network that proposes the next order for an agent harness (which tool, model or agent to use on which objective, or to wait, check or finish). It is published as a **model pack**: one JSON data file, never code, specified in that repository's [`MODEL_PACK.md`](https://github.com/zodagent/zod-blind-controller/blob/main/MODEL_PACK.md). The daemon downloads it, checks it and keeps it in its own folder (`models/`). The code is the `modelpack` package (Go standard library only).
 
@@ -297,6 +297,7 @@ zod-daemon model auto on     # let a running daemon fetch and update it by itsel
 ```
 
 - **Shadow only, always.** The daemon treats every pack as shadow-only, whatever the pack says about itself (`status.mode: "promoted"` is information, not permission), and nothing in the daemon lets it act. **Nothing runs the model yet**: the daemon keeps it and checks it, and does not build its 48 inputs. Running a pack makes no network call, and nothing the controller sees is logged or sent.
+- **What the daemon notes about its own work (the first step towards feeding a pack, also shadow-only).** The admin status (`/api/daemon/status`) has an `observed` block: how many tool calls came out ok, failed or refused (a refusal carries a fixed reason: paused, a group switched off, no such tool), the failure rate over the last 20 calls, the failures in a row, how long the last call took, and how many routines are waiting for a free slot (now, and the most at once since the daemon started). **Numbers only**: no tool name, argument or result is kept, nothing reads them to act, and the pack is not fed from them. A step of `run_script` or `browser_act` counts as a call of its own next to the call that started it. They are raw counts, not the controller's inputs: which of them means which of the 48 inputs is a definition still to be written and tested, and the daemon has no model calls, prices or objectives, so most of the inputs have nothing here to be fed from. The counts start again from zero when the daemon restarts.
 - **The steps, in order:** *download* (the manifest is refused above 100 KB, the pack above 2,000,000 bytes; https only, plain http only for this computer; a redirect may not leave the host), *manifest* (the file path must be exactly `packs/<name>.pack.json`: no `../`, no other address), *verify* (the file's SHA-256 against the manifest's), *validate* (shape, sizes, finite bounded weights, status, the weights' hash and the protocol hash against this daemon's own protocol table), *self-test* (the pack's 24 conformance vectors through this daemon's own forward pass: every logit within 1e-9, the same order), *install* (written next to the old file and renamed over it). Any failure leaves what was installed as it was.
 - **Checked again every time it is loaded**, so a stored file that was damaged or edited is ignored and says so (`model install` repairs it).
 - **Retries.** After a failed attempt the daemon makes no automatic new attempt for 30 minutes (the record is kept on disk, so a restart does not reset it). Asking by hand with `model install` is never held back.
@@ -382,6 +383,7 @@ go test ./...
 | `extension.go` | downloading and keeping the Chrome extension current |
 | `autostart.go`, `detach_*.go`, `procgroup_*.go` | start at login, run in the background, stop a process and everything it started |
 | `modelpack/`, `cli_model.go` | the blind controller's model pack (unreleased) |
+| `observe/`, `observed.go` | numbers about the daemon's own tool calls and routine backlog, shown in the status (shadow-only, unreleased) |
 | `install.sh`, `install.ps1`, `Dockerfile`, `docker-compose.yml` | the installers and the container |
 
 ## Not done yet
