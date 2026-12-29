@@ -143,6 +143,8 @@ var mcpPrompts = []mcpPrompt{
 7. Verify: end scripts with then:{screenshot:true} or {return:...} of what the page shows. Only the last screenshot returns.
 8. Sending, posting, paying, deleting: only with the person's go-ahead (send:true / allowSend:true).
 9. Operating-system permission prompts, passwords, CAPTCHAs, payments: stop and tell the person.
+10. A goal with no known steps: browser_act {goal} drives the page with a language model, but only if the person configured one (ZOD_DAEMON_LLM_*): otherwise it answers "not configured"; it stops before anything that sends, posts, pays or deletes unless allowSend:true. Prefer a script when you know the steps.
+11. Date, time, datetime-local, month and week fields: browser_fill takes any common format ("15/01/2026", "3pm", "Jan 15, 2026"), sets it, reads it back and says verified:true, or errors when the page refuses it.
 
 Patterns:
 - Upload: [{"op":"open","url":U},{"op":"upload","path":P,"target":"Attach files"},{"wait":{"visible":"P-name"},"timeoutSec":20}]

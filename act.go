@@ -36,7 +36,7 @@ type llmConf struct{ URL, Key, Model string }
 func loadLLM() (llmConf, error) {
 	c := llmConf{os.Getenv("ZOD_DAEMON_LLM_URL"), os.Getenv("ZOD_DAEMON_LLM_KEY"), os.Getenv("ZOD_DAEMON_LLM_MODEL")}
 	if c.URL == "" || c.Model == "" {
-		return c, errors.New("browser_act needs a language model: set ZOD_DAEMON_LLM_URL (an OpenAI-compatible chat completions address, or https://api.anthropic.com/v1/messages), ZOD_DAEMON_LLM_KEY and ZOD_DAEMON_LLM_MODEL in the daemon's environment (for the systemd service: systemctl --user edit zod-daemon, add Environment= lines), then restart it. The page's text is sent to that model. Without one, use browser_batch or the recipes")
+		return c, errors.New("browser_act is not configured: it needs a language model. Set ZOD_DAEMON_LLM_URL (an OpenAI-compatible chat completions address, or https://api.anthropic.com/v1/messages), ZOD_DAEMON_LLM_KEY and ZOD_DAEMON_LLM_MODEL in the daemon's environment (for the systemd service: systemctl --user edit zod-daemon, add Environment= lines), then restart it. The page's text is sent to that model. Without one, use browser_batch or the recipes")
 	}
 	return c, nil
 }

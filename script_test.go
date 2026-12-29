@@ -167,3 +167,14 @@ func TestMCPPromptsAndInstructions(t *testing.T) {
 		}
 	}
 }
+
+func TestPlaybookMentionsActAndDates(t *testing.T) {
+	d, _ := withFake(t)
+	g := d.handleRPC(context.Background(), rpcRequest{ID: json.RawMessage("1"), Method: "prompts/get", Params: json.RawMessage(`{"name":"zod-playbook"}`)})
+	txt := g["result"].(map[string]any)["messages"].([]any)[0].(map[string]any)["content"].(map[string]any)["text"].(string)
+	for _, want := range []string{"browser_act", "not configured", "allowSend", "datetime-local", "verified"} {
+		if !strings.Contains(txt, want) {
+			t.Errorf("the playbook does not mention %q", want)
+		}
+	}
+}
