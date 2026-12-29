@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -39,6 +41,13 @@ type readNote struct {
 	seq   int
 }
 
+// what a client was last shown of a page or a screen: a picture or a page read that comes out the same again is not sent again
+type shownNote struct {
+	at  time.Time
+	sha string
+	raw int
+}
+
 type replayEntry struct {
 	at  time.Time
 	res map[string]any
@@ -65,6 +74,7 @@ type savingsLedger struct {
 	reads   map[string]readNote
 	cache   map[string]replayEntry
 	readSeq int
+	shown   map[string]shownNote
 	now     func() time.Time
 }
 
@@ -80,6 +90,7 @@ func (l *savingsLedger) init() {
 		l.by = map[string]*toolSaving{}
 		l.reads = map[string]readNote{}
 		l.cache = map[string]replayEntry{}
+		l.shown = map[string]shownNote{}
 		l.started = l.clock()
 	}
 }
@@ -129,6 +140,55 @@ func setMeta(res map[string]any, saved int, how string) {
 		return
 	}
 	res["_meta"] = map[string]any{"zod": map[string]any{"savedBytes": max(saved, 0), "how": how}}
+}
+
+// sameAgain are the tools whose answer is a picture or a page read: asked twice with nothing changed, the second answer is a short note.
+var sameAgain = map[string]bool{"browser_screenshot": true, "computer_screenshot": true, "browser_snapshot": true}
+
+// fingerprint is a short hash of what an answer shows: its picture(s), else its text.
+func fingerprint(res map[string]any) (string, bool) {
+	content, _ := res["content"].([]any)
+	h := sha256.New()
+	pics := 0
+	for _, c := range content {
+		if m, ok := c.(map[string]any); ok && m["type"] == "image" {
+			d, _ := m["data"].(string)
+			h.Write([]byte(d))
+			pics++
+		}
+	}
+	if pics == 0 {
+		for _, c := range content {
+			if m, ok := c.(map[string]any); ok && m["type"] == "text" {
+				t, _ := m["text"].(string)
+				h.Write([]byte(t))
+			}
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil)[:12]), pics > 0
+}
+
+// dropRepeat replaces an answer that came out the same as the one this session was last given with a short note: the picture is taken out, or the page text.
+func dropRepeat(res map[string]any, name string, hadPic bool, at time.Time) {
+	content, _ := res["content"].([]any)
+	var keep []any
+	for _, c := range content {
+		m, ok := c.(map[string]any)
+		switch {
+		case !ok:
+			keep = append(keep, c)
+		case m["type"] == "image":
+		case m["type"] == "text" && !hadPic && sameAgain[name]:
+		default:
+			keep = append(keep, c)
+		}
+	}
+	what := "the page reads the same"
+	if hadPic {
+		what = "the picture is identical"
+	}
+	b, _ := json.Marshal(map[string]any{"unchanged": true, "note": "Not sent again: " + what + " as at your " + name + " at " + at.Format("15:04:05") + ". Pass fresh:true to get it anyway."})
+	res["content"] = append(keep, map[string]any{"type": "text", "text": string(b)})
 }
 
 func replayable(name string) bool { return name == "web_fetch" || name == "web_search" }
@@ -220,6 +280,21 @@ func (d *Daemon) shape(who caller, name string, args map[string]any, res map[str
 	defer l.mu.Unlock()
 	l.init()
 	now := l.clock()
+	if sameAgain[name] && strings.HasPrefix(who.session, "mcp-") && !argBool(args, "fresh", false) {
+		fp, hadPic := fingerprint(res)
+		key := argsKey(name, args) + "|" + who.session
+		if n, ok := l.shown[key]; ok && n.sha == fp && now.Sub(n.at) < unchangedFor {
+			dropRepeat(res, name, hadPic, n.at)
+			sv.Sent = textBytes(res)
+			sv.How = "unchanged"
+			setMeta(res, raw-sv.Sent, "unchanged")
+			return sv
+		}
+		if len(l.shown) >= readNotesMax {
+			l.shown = map[string]shownNote{}
+		}
+		l.shown[key] = shownNote{at: now, sha: fp, raw: sent}
+	}
 	if replayable(name) && sent <= replayBytes {
 		if len(l.cache) >= replayMax {
 			for k, e := range l.cache {

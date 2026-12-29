@@ -96,6 +96,9 @@ zod-daemon extension install|update|status|path|open   the Chrome extension, kep
 zod-daemon pair                       one-time code to pair a web page (the Zod PWA)
 zod-daemon origin add|remove|list     which web pages may call the control API
 zod-daemon token                      the admin token, for scripts and MCP clients
+zod-daemon password set|clear|status  the password a browser can log in with (here or from another computer); kept as a PBKDF2 hash
+zod-daemon pairings [list|revoke <id>|--all]   the browsers paired, one token each; revoke one without touching the others
+zod-daemon sessions [list|clear]      what MCP clients did through the daemon, and what the saving layer spared them
 zod-daemon runtime install|use|status|remove   the JavaScript runtime (Bun) for routines
 zod-daemon task add|list|run|logs|enable|disable|remove   routines on a schedule
 zod-daemon model status [--json]|install|remove|auto [on|off]   the blind controller's model pack (unreleased, see below)
@@ -135,16 +138,43 @@ Over HTTP: `POST http://127.0.0.1:<port>/mcp` with `Authorization: Bearer <zod-d
 
 <p align="center"><img src="docs/images/cli-mcp.webp" alt="A curl call to the daemon's /mcp endpoint running shell_run, and its JSON answer; below it, the first lines of zod-daemon tools" width="860"><br><sub>A real call over HTTP: <code>shell_run</code> through <code>/mcp</code>, then the first lines of <code>zod-daemon tools</code>.</sub></p>
 
+## Sessions of MCP clients and what the daemon saves them
+
+Every MCP client's calls are kept as a session (`~/.config/zod-daemon/sessions/<id>.jsonl`, mode 0600): the tool, a clipped copy of the arguments and of the answer (a long text cut, anything named like a secret or shaped like a key hidden, images left out). The web app shows each as a read-only chat. `zod-daemon sessions` lists them, `zod-daemon access sessions off` stops recording.
+
+Every answer to an MCP client also goes through a small saving layer, so Claude Code, Cursor and the rest spend fewer tokens through the daemon:
+
+| What | How it works | Switch off for a call |
+|---|---|---|
+| Compact answers | a JSON answer loses its indentation | none (same data) |
+| An unchanged file | `fs_read` of a file this session read and that has not changed (size and time) answers with a short note | `fresh: true` |
+| The same picture or page | `browser_screenshot`, `computer_screenshot` and `browser_snapshot` that come out identical to the session's last one answer with a note, not the picture | `fresh: true` |
+| The same web request | `web_fetch` / `web_search` repeated within 90 s is answered from the first | `fresh: true` |
+
+It is counted in bytes (what the tools answered against what the client was given) per session and in all: `GET /api/daemon/savings`, the status, `_meta.zod` on each answer. Bytes are not tokens and not money, and the numbers depend entirely on how an agent behaves: measure on your own sessions. One scripted run of 4 calls (one file read twice) spared 46.7%; that is that script, not a promise. The saving the Zod app gets from its decision models picking steps (delegation) is **not** in the daemon yet: the loop still runs in the browser (`research/full-harness/HUB_HOST_CONTRACT.md` in zod-pwa says what moving it takes).
+
+## Who may use it
+
+- **The admin token** (a 0600 file): the command line and MCP clients on this computer.
+- **A token per paired browser**: pairing with a one-time code or the password issues a new random token (only its SHA-256 is kept), named after the page, listed with `zod-daemon pairings`, revocable one by one.
+- **A password** (`zod-daemon password set`, at least 12 characters, PBKDF2-HMAC-SHA256, 600,000 rounds, never shown or logged).
+- **Guessing is limited**: 5 wrong pairings from an address, then it waits 30 s, doubling to 15 min.
+- **Another computer**: set `host` in `config.json` (or `ZOD_DAEMON_HOST`) so it listens beyond this computer, set a password, and put TLS in front of it (a reverse proxy or a tunnel; the daemon does not do TLS itself). The app only accepts an https address for a remote daemon, and files and shell are off by default on an exposed daemon.
+
+## The app's files
+
+The app's chats, settings, memory, routines and model keys live in `~/.config/zod-daemon/hub/` (`files/<path>` and a private `secrets.json`). `GET /api/daemon/hub/index` lists them with a SHA-256 each; every change is a `store` event on `/api/daemon/events`, so any window sees it as it happens. A file the app replaces during its one-time move can be found in `hub/trash`.
+
 ## The Zod web app
 
-The [web app](https://zodagent.github.io/zod-pwa/) runs entirely in your browser. Pair it with the daemon and its chat can use your Chrome, your files and a terminal (each change asks first, as Settings says), and routines run on schedule even when the page is closed.
+The [web app](https://zodagent.github.io/zod-pwa/) is only the daemon's front end: its first screen walks through installing the daemon, logging in, setting a password and adding the extension, and the daemon keeps everything the app has (chats, settings, memory, routines, model keys, and what MCP clients did). Its chat can use your Chrome, your files and a terminal (each change asks first, as Settings says), and routines run on schedule even when the page is closed.
 
 ```bash
 zod-daemon open      # opens the web app, already paired with this daemon (--print shows the link)
 zod-daemon pair      # a one-time code and the same link
 ```
 
-- The link carries a one-time code (after the `#`, which no server ever sees); the app trades it for access and keeps that in this browser. The daemon allows only the web app's own address by default (`zod-daemon origin add <address>` for another), and a page still needs the code.
+- The link carries a one-time code (after the `#`, which no server ever sees); the app trades it for a token of its own (not the admin token) and keeps that in this browser. With a password set (`zod-daemon password set`, or on the app's first screen after the first pairing) a browser can log in with it instead, which is also how a daemon on another computer is reached. The daemon allows only the web app's own address by default (`zod-daemon origin add <address>` for another), and a page still needs the code.
 - Chrome asks once to let a web page reach "other apps and services on this device". That is the page talking to this daemon on 127.0.0.1.
 - Routines are written in the app (a file with `// when — what` and one function). The daemon runs them with Bun on the app's own schedules (by hand, once, every N minutes, on days at a time, monthly), as `zod.<group>.<name>(args)` calls of its tools, for example `zod.browser.tabs()`. The task API the app uses: `POST /api/daemon/tasks/save|set|remove|run`, `GET /api/daemon/tasks/log`.
 

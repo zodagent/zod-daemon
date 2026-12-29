@@ -261,3 +261,69 @@ func TestTheLiveStreamMayReconnectFromAPage(t *testing.T) {
 		t.Fatal("the stream cannot reconnect without last-event-id being allowed")
 	}
 }
+
+func pictureAnswer(data string) map[string]any {
+	return map[string]any{"content": []any{
+		map[string]any{"type": "text", "text": "The page https://example.com:"},
+		map[string]any{"type": "image", "data": data, "mimeType": "image/jpeg"},
+	}}
+}
+
+func TestAPictureThatComesOutTheSameIsNotSentAgain(t *testing.T) {
+	d := observedDaemon(t)
+	who := caller{session: "mcp-pic111", name: "Claude Code"}
+	big := strings.Repeat("A", 60000)
+	args := map[string]any{"tabId": 3}
+	first := pictureAnswer(big)
+	sv := d.shape(who, "browser_screenshot", args, first)
+	if len(first["content"].([]any)) != 2 || sv.How == "unchanged" {
+		t.Fatalf("the first picture must be sent whole: %+v", sv)
+	}
+	second := pictureAnswer(big)
+	sv = d.shape(who, "browser_screenshot", args, second)
+	c := second["content"].([]any)
+	if sv.How != "unchanged" || len(c) != 2 || c[1].(map[string]any)["type"] != "text" || sv.Sent > 400 || sv.Raw < 60000 {
+		t.Fatalf("an identical picture must become a short note: %+v %v", sv, c)
+	}
+	if !strings.Contains(c[1].(map[string]any)["text"].(string), "fresh:true") {
+		t.Fatal("the note must say how to get it anyway")
+	}
+	// a changed picture, another tab, another client, the app, and fresh:true all get the picture
+	for name, tc := range map[string]struct {
+		who  caller
+		args map[string]any
+		data string
+	}{
+		"changed":        {who, args, strings.Repeat("B", 60000)},
+		"another tab":    {who, map[string]any{"tabId": 4}, big},
+		"another client": {caller{session: "mcp-pic222", name: "x"}, args, big},
+		"the app":        {caller{session: "zod-app", name: "zod-app"}, args, big},
+		"fresh":          {who, map[string]any{"tabId": 3, "fresh": true}, big},
+	} {
+		res := pictureAnswer(tc.data)
+		if d.shape(tc.who, "browser_screenshot", tc.args, res); len(res["content"].([]any)) != 2 || res["content"].([]any)[1].(map[string]any)["type"] != "image" {
+			t.Fatalf("%s must be sent whole", name)
+		}
+	}
+}
+
+func TestAPageReadThatComesOutTheSameIsNotSentAgain(t *testing.T) {
+	d := observedDaemon(t)
+	who := caller{session: "mcp-snap111", name: "Cursor"}
+	page := strings.Repeat(`{"text":"hello","elements":[1,2,3]}`, 200)
+	d.shape(who, "browser_snapshot", map[string]any{}, textOut(page, false))
+	again := textOut(page, false)
+	sv := d.shape(who, "browser_snapshot", map[string]any{}, again)
+	txt := answerText(again)
+	if sv.How != "unchanged" || strings.Contains(txt, "hello") || !strings.Contains(txt, "reads the same") {
+		t.Fatalf("an identical page read must become a note: %q", txt)
+	}
+	changed := textOut(page+"x", false)
+	d.shape(who, "browser_snapshot", map[string]any{}, changed)
+	if !strings.Contains(answerText(changed), "hello") {
+		t.Fatal("a changed page must be sent")
+	}
+	if got := withoutFresh("browser_snapshot", map[string]any{"fresh": true, "tabId": 1}); got["fresh"] != nil || got["tabId"] != 1 {
+		t.Fatalf("fresh must not go on to the extension: %v", got)
+	}
+}

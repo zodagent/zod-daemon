@@ -35,7 +35,7 @@ func (d *Daemon) callTool(ctx context.Context, name string, args map[string]any)
 		res, sv = d.shortcut(who, name, args)
 	}
 	if res == nil {
-		res = d.callToolShaped(withCaller(ctx, inner), name, args)
+		res = d.callToolShaped(withCaller(ctx, inner), name, withoutFresh(name, args))
 		if !who.nested {
 			sv = d.shape(who, name, args, res)
 		}
@@ -99,4 +99,18 @@ func (d *Daemon) acquireSlot(ctx context.Context) bool {
 	case <-ctx.Done():
 		return false
 	}
+}
+
+// withoutFresh is the arguments without `fresh`, for the tools that go on to the Chrome extension (it is for this daemon's saving layer, not for the page).
+func withoutFresh(name string, args map[string]any) map[string]any {
+	if _, has := args["fresh"]; !has || !sameAgain[name] {
+		return args
+	}
+	cp := make(map[string]any, len(args))
+	for k, v := range args {
+		if k != "fresh" {
+			cp[k] = v
+		}
+	}
+	return cp
 }
