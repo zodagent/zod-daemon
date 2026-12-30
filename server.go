@@ -58,6 +58,7 @@ type Daemon struct {
 	guesses  guessLimiter  // wrong pairings, counted per address
 	hub      hubStore      // the hub's files, the source of truth for the app (hubstore.go)
 	sessions sessionStore  // what each MCP client did, kept on disk for the app to show as a chat (sessions.go)
+	hub2     *hubHost      // the hub's loop as a sidecar (hubhost.go)
 	savings  savingsLedger // what the cost-saving layer spared the clients (savings.go)
 
 	activity activityLog  // who called which tool: the feed the Zod app shows (activity.go); no arguments, no results
@@ -79,6 +80,7 @@ func newDaemon(admin string, logf func(string, ...any)) *Daemon {
 		logf:     logf,
 		clients:  map[*extClient]struct{}{},
 		waiting:  map[int64]chan result{},
+		hub2:     newHubHost(),
 	}
 }
 
@@ -108,6 +110,8 @@ func (d *Daemon) handler() http.Handler {
 	mux.HandleFunc("/api/daemon/pairings", d.guard(true, d.pairingsAPI))
 	mux.HandleFunc("/api/daemon/pairings/", d.guard(true, d.pairingsAPI))
 	mux.HandleFunc("/api/daemon/hub/", d.guard(true, d.hubAPI))
+	mux.HandleFunc("/api/daemon/hubhost", d.guard(true, d.hubHostAPI))
+	mux.HandleFunc("/api/daemon/hubhost/", d.guard(true, d.hubHostAPI))
 	mux.HandleFunc("/api/daemon/sessions", d.guard(true, d.sessionsAPI))
 	mux.HandleFunc("/api/daemon/sessions/", d.guard(true, d.sessionsAPI))
 	mux.HandleFunc("/api/daemon/savings", d.guard(true, d.savingsAPI))

@@ -1,0 +1,80 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+)
+
+// The step API as MCP tools (hubhost.go). An MCP client such as Claude Code gives Zod a task; Zod's decision models choose every step that needs no words, and the client's own model
+// is asked only for the words: the reply, the arguments of a call the decision model could not read off the request, a step the decision model was unsure of, a plan. The ask comes back
+// as the answer of the tool call, and the client answers it with the next call: one round trip per ask. The caller is the client's MCP session, taken from the connection by this daemon;
+// a run belongs to the session that started it.
+
+const hubStartDesc = "Give Zod a task and let it run the steps. Zod's decision models pick each step (which tool, with what arguments) and run it on this computer; YOU only write words, when asked. " +
+	"Returns {run, state}: state \"ask\" holds an ask {id, kind, instruction, request, ask, steps?, tools?} that you answer with zod_next (kind reply: write the reply, text; args or step: call one of tools; call: run the tool yourself and give its result; plan: the JSON asked for); " +
+	"\"done\" holds the reply and what was done; \"running\" means call zod_next again. tools: tools you own ({name, description, parameters}); Zod may choose one and hands the call back to you as an ask of kind call. " +
+	"Use it for work that is several steps of this computer's tools; for a single tool call, call the tool."
+const hubNextDesc = "Answer the ask that zod_start (or the last zod_next) returned, and get the next ask or the end. answer = {id, text?, calls?: [{name, arguments}], result?}: text for words, calls for a tool call you chose, result for a call you ran yourself. With no answer it waits for the run's next ask (state running)."
+const hubStopDesc = "Stop a run of zod_start."
+
+func hubSession(ctx context.Context) (map[string]any, error) {
+	c := callerOf(ctx)
+	if c.name == labelApp {
+		return nil, errors.New("the Zod app uses the hub through its own window, not through this tool")
+	}
+	return map[string]any{"kind": "mcp", "session": c.session, "client": c.name}, nil
+}
+
+func hubStep(step string) func(d *Daemon, ctx context.Context, args map[string]any) (any, error) {
+	return func(d *Daemon, ctx context.Context, args map[string]any) (any, error) {
+		who, err := hubSession(ctx)
+		if err != nil {
+			return nil, err
+		}
+		body := map[string]any{}
+		for _, k := range []string{"task", "tools", "run", "answer"} { // only these: nothing else of what a client sends goes on
+			if v, ok := args[k]; ok {
+				body[k] = v
+			}
+		}
+		rep, err := d.hubCall(ctx, map[string]any{"op": "step", "step": step, "caller": who, "body": body})
+		if err != nil {
+			return nil, err
+		}
+		var out any
+		if json.Unmarshal(rep.JSON, &out) != nil {
+			return nil, errors.New("the Zod hub gave an answer that could not be read")
+		}
+		return out, nil
+	}
+}
+
+func objectSchema(props map[string]any, required ...string) map[string]any {
+	s := map[string]any{"type": "object", "properties": props}
+	if len(required) > 0 {
+		s["required"] = required
+	}
+	return s
+}
+
+func init() {
+	str := func(d string) map[string]any { return map[string]any{"type": "string", "description": d} }
+	localTools = append(localTools,
+		tool{Name: "zod_start", Group: "hub", Desc: hubStartDesc, Local: hubStep("start")},
+		tool{Name: "zod_next", Group: "hub", Desc: hubNextDesc, Local: hubStep("next")},
+		tool{Name: "zod_stop", Group: "hub", Desc: hubStopDesc, Local: hubStep("stop")},
+	)
+	toolSchemas["zod_start"] = objectSchema(map[string]any{
+		"task":  str("What to do, in the person's words."),
+		"tools": map[string]any{"type": "array", "description": "Tools you own that Zod may choose: {name, description, parameters (JSON schema)}.", "items": map[string]any{"type": "object"}},
+	}, "task")
+	toolSchemas["zod_next"] = objectSchema(map[string]any{
+		"run": str("The run id."),
+		"answer": map[string]any{"type": "object", "description": "Your answer to the ask: {id, text?, calls?: [{name, arguments}], result?}.", "properties": map[string]any{
+			"id": str("The ask's id."), "text": str("Words."), "result": str("The result of a call you ran."),
+			"calls": map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
+		}},
+	}, "run")
+	toolSchemas["zod_stop"] = objectSchema(map[string]any{"run": str("The run id.")}, "run")
+}

@@ -48,6 +48,17 @@ var tools = []tool{
 
 var kinds = map[string]string{"n": "number", "s": "string", "b": "boolean", "a": "array", "o": "array", "t": "array", "m": "object"}
 
+// toolSchema is a tool's input schema: its own when it has one, else the one its Spec says.
+// (toolSchemas: the one-line Spec cannot say an object with arrays inside).
+var toolSchemas = map[string]map[string]any{}
+
+func toolSchema(t tool) map[string]any {
+	if s, ok := toolSchemas[t.Name]; ok {
+		return s
+	}
+	return schema(t.Spec)
+}
+
 // schema turns "name:type" (n number, s string, b boolean, a array of numbers, o array of objects; a trailing ? is optional) into a JSON schema.
 func schema(spec string) map[string]any {
 	props := map[string]any{}

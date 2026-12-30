@@ -59,7 +59,7 @@ func (d *Daemon) handleRPC(ctx context.Context, m rpcRequest) map[string]any {
 			if !d.groupOn(t.Group) { // a switched-off group is not offered at all
 				continue
 			}
-			list = append(list, map[string]any{"name": t.Name, "description": t.Desc, "inputSchema": schema(t.Spec)})
+			list = append(list, map[string]any{"name": t.Name, "description": t.Desc, "inputSchema": toolSchema(t)})
 		}
 		if !d.paused.Load() {
 			for _, t := range d.connectorTools() {

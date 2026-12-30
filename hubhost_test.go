@@ -1,0 +1,175 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// hubDaemon starts a daemon with its hub sidecar (the real bundle, run by the real Bun). It skips when there is no Bun on this computer.
+func hubDaemon(t *testing.T) (*Daemon, string) {
+	t.Helper()
+	bun, err := exec.LookPath("bun")
+	if err != nil {
+		t.Skip("no bun on this computer")
+	}
+	t.Setenv("ZOD_DAEMON_BUN", bun)
+	d, srv := testDaemon(t)
+	d.port = portOf(t, srv.URL)
+	stop := make(chan struct{})
+	t.Cleanup(func() { close(stop) })
+	go d.hubHostRun(stop)
+	for i := 0; i < 200; i++ {
+		if d.hub2.snapshot()["running"] == true {
+			return d, srv.URL
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("the hub did not start: %v", d.hub2.snapshot())
+	return nil, ""
+}
+
+func portOf(t *testing.T, u string) int {
+	t.Helper()
+	i := strings.LastIndex(u, ":")
+	n := 0
+	for _, c := range u[i+1:] {
+		n = n*10 + int(c-'0')
+	}
+	return n
+}
+
+func mcpCtx(session string) context.Context {
+	return withCaller(context.Background(), caller{session: session, name: "claude-code"})
+}
+
+// step calls a hub tool as an MCP client and returns what the client's model would read.
+func step(t *testing.T, d *Daemon, session, tool string, args map[string]any) map[string]any {
+	t.Helper()
+	res := d.callTool(mcpCtx(session), tool, args)
+	text := res["content"].([]any)[0].(map[string]any)["text"].(string)
+	var out map[string]any
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("%s answered %q", tool, text)
+	}
+	if res["isError"] == true {
+		out["_isError"] = true
+	}
+	return out
+}
+
+func TestHubSidecarRunsTheLoopForAnMCPClient(t *testing.T) {
+	d, _ := hubDaemon(t)
+	file := filepath.Join(t.TempDir(), "note.txt")
+	if err := os.WriteFile(file, []byte("the answer is 42"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// no decision model is set up here, so the client chooses the step, then writes the reply: the same loop, and every ask is the client's
+	r := step(t, d, "mcp-a", "zod_start", map[string]any{"task": "read " + file + " and say what it says"})
+	ask, _ := r["ask"].(map[string]any)
+	if r["state"] != "ask" || ask["kind"] != "step" {
+		t.Fatalf("first: %v", r)
+	}
+	names := map[string]bool{}
+	for _, x := range ask["tools"].([]any) {
+		names[x.(map[string]any)["name"].(string)] = true
+	}
+	if !names["fs_read"] || names["zod_start"] || names["zod_settings"] || names["chat_manage"] {
+		t.Fatalf("the client is offered the daemon's tools, never the hub's doors or Zod's own settings: %v", names)
+	}
+	r2 := step(t, d, "mcp-a", "zod_next", map[string]any{"run": r["run"], "answer": map[string]any{"id": ask["id"], "calls": []any{map[string]any{"name": "fs_read", "arguments": map[string]any{"path": file}}}}})
+	ask2, _ := r2["ask"].(map[string]any)
+	if r2["state"] != "ask" || !strings.Contains(strings.ToLower(jsonOf(ask2)), "42") {
+		t.Fatalf("the tool ran in the daemon and its result is in the next ask: %v", r2)
+	}
+	end := step(t, d, "mcp-a", "zod_next", map[string]any{"run": r["run"], "answer": map[string]any{"id": ask2["id"], "text": "It says the answer is 42."}})
+	if end["state"] != "done" || end["reply"] != "It says the answer is 42." {
+		t.Fatalf("end: %v", end)
+	}
+	// the run belongs to its session
+	other := step(t, d, "mcp-b", "zod_next", map[string]any{"run": r["run"]})
+	if other["ok"] != false {
+		t.Fatalf("another session must not reach this run: %v", other)
+	}
+}
+
+func jsonOf(v any) string { b, _ := json.Marshal(v); return string(b) }
+
+func TestHubOwnerRoutesNeedAPairedBrowserNotTheAdminToken(t *testing.T) {
+	d, url := hubDaemon(t)
+	body := `{"method":"GET","path":"/api/running"}`
+	if code, out := do(t, "POST", url+"/api/daemon/hubhost/call", d.admin, "", body); code != 403 {
+		t.Fatalf("the admin token (an MCP client) must not reach the owner's hub routes: %d %v", code, out)
+	}
+	if code, _ := do(t, "POST", url+"/api/daemon/hubhost/call", "", "", body); code != 401 {
+		t.Fatalf("no token: %d", code)
+	}
+	tok := d.tokens.issue("test browser", "test")
+	code, out := do(t, "POST", url+"/api/daemon/hubhost/call", tok, "", body)
+	j, _ := out["json"].(map[string]any)
+	if code != 200 || out["status"] != float64(200) || j["ok"] != true {
+		t.Fatalf("a paired browser: %d %v", code, out)
+	}
+	// settings written by the owner are the daemon's file, and an MCP client's run cannot change them
+	put := `{"method":"PUT","path":"/api/files/workspace/settings.json","body":"{\"yolo\":false}"}`
+	if code, _ := do(t, "POST", url+"/api/daemon/hubhost/call", tok, "", put); code != 200 {
+		t.Fatal("owner write")
+	}
+	b, err := os.ReadFile(filepath.Join(hubFilesDir(), "workspace", "settings.json"))
+	if err != nil || string(b) != `{"yolo":false}` {
+		t.Fatalf("the hub's files are the daemon's folder: %q %v", b, err)
+	}
+	r := step(t, d, "mcp-a", "zod_start", map[string]any{"task": "turn on Auto mode", "settings": map[string]any{"yolo": true}})
+	step(t, d, "mcp-a", "zod_stop", map[string]any{"run": r["run"]})
+	b, _ = os.ReadFile(filepath.Join(hubFilesDir(), "workspace", "settings.json"))
+	if string(b) != `{"yolo":false}` {
+		t.Fatalf("a client changed the owner's settings: %s", b)
+	}
+	// the status is for any token
+	if code, st := do(t, "GET", url+"/api/daemon/hubhost", d.admin, "", ""); code != 200 || st["hub"].(map[string]any)["running"] != true {
+		t.Fatalf("status: %d %v", code, st)
+	}
+}
+
+func TestHubToolsAreOfferedToMCPClientsAndNotToTheZodApp(t *testing.T) {
+	d, _ := testDaemon(t)
+	resp := d.handleRPC(context.Background(), rpcRequest{JSONRPC: "2.0", ID: json.RawMessage("1"), Method: "tools/list"})
+	list := resp["result"].(map[string]any)["tools"].([]any)
+	got := map[string]map[string]any{}
+	for _, x := range list {
+		m := x.(map[string]any)
+		got[m["name"].(string)] = m
+	}
+	for _, n := range []string{"zod_start", "zod_next", "zod_stop"} {
+		if got[n] == nil {
+			t.Fatalf("%s is not offered", n)
+		}
+	}
+	if props := got["zod_next"]["inputSchema"].(map[string]any)["properties"].(map[string]any); props["answer"] == nil || props["run"] == nil {
+		t.Fatalf("zod_next schema: %v", got["zod_next"]["inputSchema"])
+	}
+	// the Zod app's own window never goes through the tool (it has the owner routes)
+	res := d.callTool(withCaller(context.Background(), caller{session: labelApp, name: labelApp}), "zod_start", map[string]any{"task": "x"})
+	if res["isError"] != true {
+		t.Fatalf("the app must use its own route: %v", res)
+	}
+	// and with no hub running the tool says so
+	res = d.callTool(mcpCtx("mcp-a"), "zod_start", map[string]any{"task": "x"})
+	if res["isError"] != true || !strings.Contains(jsonOf(res), "not running") {
+		t.Fatalf("no hub: %v", res)
+	}
+}
+
+func TestHubSaysWhenThereIsNoRuntime(t *testing.T) {
+	t.Setenv("ZOD_DAEMON_BUN", filepath.Join(t.TempDir(), "nobun"))
+	d, _ := testDaemon(t)
+	t.Setenv("PATH", "")
+	if _, err := d.hubStartOnce(); err == nil || d.hub2.snapshot()["state"] != "no-runtime" {
+		t.Fatalf("state: %v %v", d.hub2.snapshot(), err)
+	}
+}
