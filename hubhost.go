@@ -238,9 +238,10 @@ func (d *Daemon) hubHostRun(stop <-chan struct{}) {
 // ── calling it ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 type hubReply struct {
-	Status int             `json:"status"`
-	JSON   json.RawMessage `json:"json,omitempty"`
-	Text   *string         `json:"text,omitempty"`
+	Status  int             `json:"status"`
+	JSON    json.RawMessage `json:"json,omitempty"`
+	Text    *string         `json:"text,omitempty"`
+	DataURL string          `json:"dataUrl,omitempty"` // a picture (a wallpaper) as a data address
 }
 
 var errHubDown = errors.New("the Zod hub is not running on this daemon (zod-daemon runtime install, then it starts by itself)")
@@ -302,7 +303,7 @@ func (d *Daemon) hubHostAPI(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 503, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		writeJSON(w, 200, map[string]any{"ok": true, "status": rep.Status, "json": rep.JSON, "text": rep.Text})
+		writeJSON(w, 200, map[string]any{"ok": true, "status": rep.Status, "json": rep.JSON, "text": rep.Text, "dataUrl": rep.DataURL})
 	case op == "events" && r.Method == http.MethodGet:
 		if d.ownerOnly(w, r) {
 			d.hubEvents(w, r)

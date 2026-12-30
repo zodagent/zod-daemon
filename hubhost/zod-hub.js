@@ -1838,11 +1838,7 @@ function budgetOf(settings = {}, now = () => Date.now()) {
 }
 
 // src/client/runtime/browser-hub/caller-tools.js
-var CALLER_ZOD = new Set(["tools_search", "plan_update", "llm_write"]);
-function callerTools(mcpTools) {
-  const own = ZOD_TOOLS.filter((t) => CALLER_ZOD.has(t.function.name));
-  return [...openAiTools(mcpTools), ...own];
-}
+var callerTools = (mcpTools) => openAiTools(mcpTools);
 function ownedOf(writer) {
   return (typeof writer?.ownedTools === "function" ? writer.ownedTools() : []).map((t) => ({
     type: "function",
@@ -8539,11 +8535,6 @@ function compactAsk(messages, { max = 600 } = {}) {
 `), max * 3)
   };
 }
-var fnOf = (t) => ({
-  name: t.function.name,
-  description: clip14(t.function.description || "", 200),
-  parameters: t.function.parameters
-});
 function streamOf({ text = "", calls = [] }) {
   const chunk = (delta) => `data: ${JSON.stringify({ choices: [{ delta }] })}
 
@@ -8619,9 +8610,8 @@ function createWriter({ owned = [], onAsk = () => {}, answerTimeoutMs = 10 * 60 
       const got = await ask(kind, {
         instruction: INSTRUCTION[kind] || INSTRUCTION.reply,
         ...compactAsk(messages),
-        ...offered.length ? { tools: offered.map(fnOf) } : {},
-        ...toolChoice ? { must: toolChoice.function?.name } : {},
-        label
+        ...offered.length ? { tools: offered.map((t) => t.function.name) } : {},
+        ...toolChoice ? { must: toolChoice.function?.name } : {}
       }, st.signal);
       st.times?.push({ kind: "model", ms: Date.now() - t0 });
       return { res: streamOf({ text: got.text || "", calls: got.calls || [] }), tools };
@@ -8644,10 +8634,7 @@ var RUNS_MAX = 24;
 var PER_SESSION = 3;
 var KEEP_MS = 30 * 60 * 1000;
 var WAIT_MS2 = 20000;
-var STATE_NOTES = {
-  ask: "Answer the ask with zod_next { run, answer: { id, text? , calls? [{ name, arguments }], result? } }.",
-  running: "Still working: call zod_next { run } again."
-};
+var RUNNING_NOTE = "Still working: call zod_next { run } again.";
 function createSteps({ hub, windowOpen = () => false, waitMs = WAIT_MS2, now = Date.now }) {
   const runs = new Map;
   let n = 0;
@@ -8735,10 +8722,10 @@ function createSteps({ hub, windowOpen = () => false, waitMs = WAIT_MS2, now = D
     r.wake = null;
     if (r.done)
       r.endedAt ||= now();
-    const base = { run: r.id, requests: { ...r.writer.stats } };
+    const base = { run: r.id };
     const a = r.writer.pending();
     if (a && !r.done)
-      return { ...base, state: "ask", ask: a, note: STATE_NOTES.ask };
+      return { ...base, state: "ask", ask: a };
     if (r.error)
       return { ...base, state: "error", error: r.error, did: didOf(r) };
     if (r.done) {
@@ -8754,7 +8741,7 @@ function createSteps({ hub, windowOpen = () => false, waitMs = WAIT_MS2, now = D
       ...base,
       state: "running",
       ...r.waiting ? { waitingFor: `the person's approval: ${r.waiting}` } : {},
-      note: STATE_NOTES.running
+      note: RUNNING_NOTE
     };
   }
   const didOf = (r) => [...r.rows.values()].slice(-12);

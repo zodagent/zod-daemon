@@ -77,7 +77,7 @@ func TestHubSidecarRunsTheLoopForAnMCPClient(t *testing.T) {
 	}
 	names := map[string]bool{}
 	for _, x := range ask["tools"].([]any) {
-		names[x.(map[string]any)["name"].(string)] = true
+		names[x.(string)] = true
 	}
 	if !names["fs_read"] || names["zod_start"] || names["zod_settings"] || names["chat_manage"] {
 		t.Fatalf("the client is offered the daemon's tools, never the hub's doors or Zod's own settings: %v", names)
