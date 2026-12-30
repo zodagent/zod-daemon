@@ -3623,9 +3623,10 @@ function createChatRunner({
     run.updatedAt = Date.now();
     return files.write(`chats/${run.id}.md`, toMarkdown(run));
   };
-  function bubble(mid) {
+  function bubble(mid, model = "") {
     return {
       mid,
+      ...model ? { model } : {},
       role: "assistant",
       text: "",
       time: clock(),
@@ -3902,7 +3903,7 @@ ${mentioned.context}`;
         if (st.started)
           return;
         st.started = true;
-        emit(runId, { kind: "msg_start", runId, msg: bubble(st.mid) });
+        emit(runId, { kind: "msg_start", runId, msg: bubble(st.mid, st.writer?.label) });
       }
     };
     return st;
@@ -6397,6 +6398,11 @@ function createBrowserHub({
             pages: []
           },
           model: linked(),
+          listener: listener?.status?.() || { active: false },
+          decision: (() => {
+            const d = decisionOf(settingsCache, (k) => secretStore.get(k));
+            return { ready: !!d?.ready, name: d?.model || "" };
+          })(),
           websockets: [],
           defaults: {},
           browser: true
@@ -6773,6 +6779,7 @@ var WAIT_MS = 25000;
 function createListener({
   getSettings,
   notify = () => {},
+  changed = () => {},
   waitMs = WAIT_MS,
   activeMs = ACTIVE_MS,
   now = Date.now
@@ -6806,6 +6813,7 @@ function createListener({
       for (const w of new Set(writers.values()))
         w.cancel(`${client || "the listening client"} stopped listening: send it again and your own model answers`);
       say(`${client || "The client"} stopped listening: your own model answers again.`);
+      changed();
     }
     return { ok: true, state: "stopped" };
   }
@@ -6816,6 +6824,7 @@ function createListener({
       return { ok: false, error: "the person has switched listening off in Zod (Settings > Models)" };
     who = { session, client };
     say(`${client || "A client"} is listening: it answers for your chats while it does.`);
+    changed();
     return null;
   }
   return {
@@ -6842,10 +6851,10 @@ function createListener({
     async poll({ session, client = "", answer = null, stop = false }) {
       if (stop)
         return release(session, client);
+      lastPoll = now();
       const refused = attach(session, client);
       if (refused)
         return refused;
-      lastPoll = now();
       if (answer && typeof answer === "object") {
         const w = writers.get(answer.id);
         if (!w?.answer(answer))
@@ -7061,6 +7070,7 @@ function createHubHost({ dir, secretsFile, daemon, fetchImpl, version = "0.0.0",
   const listener = createListener({
     waitMs,
     getSettings: () => hubRef?.settings() || {},
+    changed: () => hubRef?.emit("", { kind: "state_patch", patch: { listener: listener.status() } }),
     notify: (text) => void hubRef?.notes.add({ id: `listen-${Date.now()}`, kind: "info", title: text }).catch(() => {})
   });
   const hub = createBrowserHub({
