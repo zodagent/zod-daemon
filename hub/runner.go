@@ -30,6 +30,7 @@ type runExtra struct {
 	ui        string
 	caller    *Caller
 	writer    ChatModel
+	observe   func(ev map[string]any) // the step API sees the run's events (its words, its steps, an approval it waits for, its end)
 }
 
 type pendingAsk struct {
@@ -199,6 +200,9 @@ func newRun(h *Hub, ctx context.Context, id string, ex runExtra) *run {
 func (r *run) emit(ev map[string]any) {
 	ev["runId"] = r.id
 	r.h.Emit(r.id, ev)
+	if r.ex.observe != nil {
+		r.ex.observe(ev)
+	}
 }
 
 func (r *run) bubble() map[string]any {
@@ -265,10 +269,15 @@ func (r *run) approve(text string) bool {
 		return false
 	}
 	id := rid("c")
-	h.notes.Add(note{"id": "ask-" + id, "kind": "approval", "tone": "warn", "title": headline(text), "body": text, "runId": r.id, "sessionId": r.id})
 	if r.ex.caller != nil && h.Windows() == 0 {
-		return false // nobody to ask: the safe answer
+		// nobody to ask: the safe answer. The owner is told in the bell and on the desktop, so a refusal is not silent.
+		h.notes.Add(note{"id": "refused-" + id, "kind": "approval", "tone": "warn", "title": orDefault(r.ex.caller.Client, "A client") + " was refused", "body": clipRunes(text, 200) + " (open Zod to allow such things)", "runId": r.id})
+		if r.ex.observe != nil {
+			r.ex.observe(map[string]any{"kind": "refused", "text": clipRunes(text, 200)})
+		}
+		return false
 	}
+	h.notes.Add(note{"id": "ask-" + id, "kind": "approval", "tone": "warn", "title": headline(text), "body": text, "runId": r.id, "sessionId": r.id})
 	p := &pendingAsk{resolve: make(chan bool, 1), runID: r.id}
 	wait := h.o.ApprovalWait
 	if wait == 0 {
@@ -391,7 +400,12 @@ func (r *run) execute(prompt string) {
 
 	r.model = ex.writer // a caller or a listening client writes the words, else the configured model does
 	if r.model == nil && !ex.sub {
-		r.model = h.listenerModel(r.id)
+		if w := h.listener.writerFor(r.id); w != nil {
+			r.model, r.ex.writer = w, w
+		}
+	}
+	if w, ok := r.model.(*Writer); ok {
+		w.shots = r.Shots
 	}
 	if r.model == nil {
 		if !r.provider.Ready {

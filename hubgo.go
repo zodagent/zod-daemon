@@ -201,8 +201,9 @@ func (d *Daemon) goHubCall(ctx context.Context, req map[string]any) hubReply {
 		who.Client, _ = c["client"].(string)
 	}
 	if req["op"] == "step" {
-		b, _ := json.Marshal(map[string]any{"ok": false, "error": "the steps are not in the Go hub yet"})
-		return hubReply{Status: 501, JSON: b}
+		body, _ := req["body"].(map[string]any)
+		b, _ := json.Marshal(d.goHub().Step(ctx, who, s("step"), body))
+		return hubReply{Status: 200, JSON: b}
 	}
 	r := d.goHub().Handle(ctx, hub.Request{Method: s("method"), Path: s("path"), Search: s("search"), Body: s("body"), Site: s("site"), Caller: who})
 	out := hubReply{Status: r.Status, Text: r.Text, DataURL: r.DataURL}

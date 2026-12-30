@@ -39,7 +39,10 @@ func (s *scripted) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasSuffix(r.URL.Path, "/chat/completions"):
 		s.chats++
 		s.bodies = append(s.bodies, body)
-		text, calls := s.chat(s.chats, body)
+		text, calls := "(no script)", []map[string]any(nil)
+		if s.chat != nil {
+			text, calls = s.chat(s.chats, body)
+		}
 		w.Header().Set("content-type", "text/event-stream")
 		if text != "" {
 			c, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"content": text}}}})
@@ -262,4 +265,10 @@ func TestNamedThingsAndRepeats(t *testing.T) {
 	if left := notYetUsed("read ~/notes/todo.md", []Step{{Gist: "fs_read ~/notes/todo.md -> ok"}}); len(left) != 0 {
 		t.Fatalf("%v", left)
 	}
+}
+
+func parseJSON(s string) map[string]any {
+	var m map[string]any
+	_ = json.Unmarshal([]byte(s), &m)
+	return m
 }

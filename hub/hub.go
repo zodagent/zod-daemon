@@ -66,6 +66,8 @@ type Options struct {
 	Link         Link          // the daemon's tools, in process
 	ApprovalWait time.Duration // how long a question waits for the person (two minutes when 0)
 	RetryWait    time.Duration // the first wait for a busy provider (1.5 s when 0)
+	StepWait     time.Duration // how long a zod_next waits for the next ask (20 s when 0)
+	ListenWait   time.Duration // how long a zod_listen waits (25 s when 0)
 }
 
 // Hub answers the app's routes and runs its chats.
@@ -81,6 +83,8 @@ type Hub struct {
 	chats    *chats
 	site     string
 	runner   *Runner
+	steps    *Steps
+	listener *listenerT
 	model    httpModel
 	madeChat string
 }
@@ -101,6 +105,8 @@ func New(o Options) *Hub {
 		}
 	}
 	h.runner = newRunner(h)
+	h.steps = newSteps(h)
+	h.listener = newListener(h)
 	h.initModel()
 	h.Refresh()
 	return h
@@ -265,7 +271,7 @@ func (h *Hub) unified() Reply {
 		"ok": true, "origin": h.o.Origin, "version": h.o.Version, "boot": "browser",
 		"app":      map[string]any{"base": h.o.Origin + "/api", "namespaces": []string{"bootstrap", "state", "chat", "stop", "running", "confirm", "version", "unified"}, "pages": []any{}},
 		"model":    h.linked(),
-		"listener": map[string]any{"active": false},
+		"listener": h.listener.Status(),
 		"look": map[string]any{
 			"appearance": orDefault(sget(s, "appearance"), "dark"),
 			"colorTheme": orDefault(sget(s, "colorTheme"), "default"),
@@ -501,4 +507,23 @@ func (h *Hub) models(ctx context.Context, search string) Reply {
 		all = []string{}
 	}
 	return jsonReply(map[string]any{"ok": true, "models": all})
+}
+
+// Step is the step API and listen mode for a third party: op is start, next, stop or listen. The caller (its MCP session and client name) is set by the daemon, never by the request.
+func (h *Hub) Step(ctx context.Context, who Caller, op string, body map[string]any) map[string]any {
+	if who.Kind != "mcp" || who.Session == "" {
+		return map[string]any{"ok": false, "error": "a step needs a caller session"}
+	}
+	switch op {
+	case "start":
+		tools, _ := body["tools"].([]any)
+		return h.steps.Start(ctx, who, str(body["task"]), tools)
+	case "next":
+		return h.steps.Next(ctx, who, str(body["run"]), body["answer"])
+	case "stop":
+		return h.steps.Stop(who, str(body["run"]))
+	case "listen":
+		return h.listener.Poll(ctx, who, body["answer"], truthy(body["stop"]))
+	}
+	return map[string]any{"ok": false, "error": "no such step"}
 }

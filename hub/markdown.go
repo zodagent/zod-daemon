@@ -158,6 +158,12 @@ func asList(v any) []any {
 			out[i] = m
 		}
 		return out
+	case []string:
+		out := make([]any, len(t))
+		for i, m := range t {
+			out[i] = m
+		}
+		return out
 	}
 	return nil
 }

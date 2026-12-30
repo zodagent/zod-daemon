@@ -350,9 +350,6 @@ func (h *Hub) initModel() {
 	}
 }
 
-// listenerModel is the model of a client that is listening, for the person's own chats; nil when none is (phase 3).
-func (h *Hub) listenerModel(runID string) ChatModel { return nil }
-
 // llmWrite is the chat model as a tool: text written from the request and what the steps returned, handed back as the tool's result.
 func (r *run) llmWrite(style string) (bool, string) {
 	styles := map[string]string{

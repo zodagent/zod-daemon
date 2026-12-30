@@ -80,3 +80,32 @@ func TestGoHubRunUsesDaemonTools(t *testing.T) {
 	txt, _, _ := d.hub.get("chats/r1.md")
 	t.Fatalf("the run did not finish:\n%s", txt)
 }
+
+// An MCP client reaches the Go hub through zod_start / zod_next, as the sidecar's tools did: its session names the caller, and another session cannot touch its run.
+func TestGoHubStepToolsOverMCP(t *testing.T) {
+	t.Setenv("ZOD_HUB_ENGINE", "go")
+	d, _ := testDaemon(t)
+	text := func(res map[string]any) map[string]any {
+		var out map[string]any
+		if err := json.Unmarshal([]byte(res["content"].([]any)[0].(map[string]any)["text"].(string)), &out); err != nil {
+			t.Fatalf("%v", res)
+		}
+		return out
+	}
+	a := text(d.callTool(mcpCtx("mcp-a"), "zod_start", map[string]any{"task": "say hello"}))
+	ask, _ := a["ask"].(map[string]any)
+	if a["state"] != "ask" || ask == nil {
+		t.Fatalf("%v", a)
+	}
+	other := text(d.callTool(mcpCtx("mcp-b"), "zod_next", map[string]any{"run": a["run"], "answer": map[string]any{"id": ask["id"], "text": "hi"}}))
+	if other["ok"] != false {
+		t.Fatalf("another session reached the run: %v", other)
+	}
+	end := text(d.callTool(mcpCtx("mcp-a"), "zod_next", map[string]any{"run": a["run"], "answer": map[string]any{"id": ask["id"], "text": "Hello."}}))
+	if end["state"] != "done" || end["reply"] != "Hello." {
+		t.Fatalf("%v", end)
+	}
+	if r := text(d.callTool(withCaller(context.Background(), caller{session: labelApp, name: labelApp}), "zod_start", map[string]any{"task": "x"})); r["ok"] == true {
+		t.Fatal("the app's own window is not a third party")
+	}
+}
