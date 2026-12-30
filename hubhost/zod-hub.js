@@ -3673,6 +3673,15 @@ function createChatRunner({
     return true;
   }
   const { gate } = createGate({ approve, show: (...a) => harness.showDecision(...a) });
+  async function keepShot(ctx, id, extra) {
+    if (typeof extra.image !== "string" || !extra.image.startsWith("data:"))
+      return extra;
+    const name = `shot-${id}`.replace(/[^\w-]/g, "");
+    await files.write(`shots/${name}.txt`, extra.image);
+    if (extra.image.length < 4000000)
+      ctx.shots?.push(extra.image);
+    return { ...extra, image: { url: `/api/shots/${name}`, name: "screenshot" } };
+  }
   async function useTool(ctx, call) {
     const { runId, mid } = ctx;
     const args = parseArgs(call.args);
@@ -3683,11 +3692,7 @@ function createChatRunner({
     ctx.start();
     emit(runId, { kind: "tool_start", runId, mid, run: { ...row } });
     const end = async (ok, said, extra = {}) => {
-      if (typeof extra.image === "string" && extra.image.startsWith("data:")) {
-        const name = `shot-${id}`.replace(/[^\w-]/g, "");
-        await files.write(`shots/${name}.txt`, extra.image);
-        extra = { ...extra, image: { url: `/api/shots/${name}`, name: "screenshot" } };
-      }
+      extra = await keepShot(ctx, id, extra);
       const patch = {
         status: ok ? "success" : "error",
         result: clip9(said, 400),
@@ -3898,6 +3903,7 @@ ${mentioned.context}`;
       text: "",
       started: false,
       toolRuns: [],
+      shots: [],
       times: [],
       start() {
         if (st.started)
@@ -6077,6 +6083,7 @@ var NOT_HERE = {
   error: "This needs the Zod daemon on your computer. Install it from https://www.zodagent.com/resources/download, then pair it in Settings."
 };
 var SECRET_KEYS = ["llmApiKey", "decisionApiKey"];
+var MODEL_SETTINGS = new Set(["llmBaseUrl", "llmModel", "decisionModel", "decisionBaseUrl"]);
 var DAEMON_PLAIN = new Set(["pause", "resume", "restart", "quit", "extension/install", "sessions/clear"]);
 var DAEMON_WITH_BODY = {
   "sessions/remove": (b) => ({ id: String(b?.id || "") }),
@@ -6230,7 +6237,7 @@ function createBrowserHub({
   });
   const linked = () => {
     const p = providerOf(settingsCache, secretStore.get("llmApiKey"));
-    return { ready: p.ready, name: settingsCache.llmModel || "openrouter/free", hasKey: !!p.key };
+    return { ready: p.ready, name: settingsCache.llmModel || "openrouter/free", hasKey: !!p.key, base: p.base };
   };
   async function models(search = "") {
     await refresh();
@@ -6369,6 +6376,11 @@ function createBrowserHub({
       const w = await wallpaper(method, pathname, search, bodyText);
       if (w)
         return w;
+    }
+    if (path === "/api/settings/patch" && method === "POST") {
+      const patch = Object.fromEntries(Object.entries(body.patch || {}).filter(([k, v]) => MODEL_SETTINGS.has(k) && typeof v === "string"));
+      await setSettings(patch);
+      return json2({ ok: true, set: Object.keys(patch) });
     }
     const shot = /^\/api\/shots\/([\w-]{1,80})$/.exec(path);
     if (shot && method === "GET") {
@@ -6751,6 +6763,7 @@ function createWriter({
       const got = await ask(kind, {
         instruction: INSTRUCTION[kind] || INSTRUCTION.reply,
         ...compactAsk(messages),
+        ...st.shots?.length ? { images: st.shots.splice(0).slice(-3) } : {},
         ...history ? earlierOf(messages) : {},
         ...offered.length ? {
           tools: offered.length > 12 ? [...own.keys(), "(any tool of the daemon)"] : offered.map((t) => t.function.name)

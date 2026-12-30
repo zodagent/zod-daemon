@@ -246,3 +246,17 @@ func TestHubOwnCallsAreNeverAnsweredWithNotSentAgain(t *testing.T) {
 		t.Fatalf("the hub's own call has not seen the earlier read and must get the content: %s", txt)
 	}
 }
+
+func TestPicturesOfAnAskComeAsPicturesNotText(t *testing.T) {
+	out := map[string]any{"state": "ask", "ask": map[string]any{"id": "a1", "images": []any{"data:image/png;base64,iVBORw0KGgo=", "not a picture", "data:text/html;base64,AAAA"}}}
+	pics := takePictures(out)
+	if len(pics) != 1 || pics[0].(map[string]any)["mimeType"] != "image/png" || pics[0].(map[string]any)["data"] != "iVBORw0KGgo=" {
+		t.Fatalf("pictures: %v", pics)
+	}
+	if _, left := out["ask"].(map[string]any)["images"]; left {
+		t.Fatal("the picture must not stay in the text the model reads")
+	}
+	if takePictures(map[string]any{"state": "done"}) != nil {
+		t.Fatal("no ask, no pictures")
+	}
+}

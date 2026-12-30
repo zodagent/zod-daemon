@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 )
 
 // The step API as MCP tools (hubhost.go). An MCP client such as Claude Code gives Zod a task; Zod's decision models choose every step that needs no words, and the client's own model
@@ -43,9 +44,12 @@ func hubStep(step string) func(d *Daemon, ctx context.Context, args map[string]a
 		if err != nil {
 			return nil, err
 		}
-		var out any
+		var out map[string]any
 		if json.Unmarshal(rep.JSON, &out) != nil {
 			return nil, errors.New("the Zod hub gave an answer that could not be read")
+		}
+		if pics := takePictures(out); len(pics) > 0 { // what a step showed (a screenshot) comes as pictures, not as text the model cannot read
+			return batchResult{Text: out, Images: pics}, nil
 		}
 		return out, nil
 	}
@@ -86,4 +90,25 @@ func init() {
 		"stop": map[string]any{"type": "boolean", "description": "Stop listening."},
 	})
 	toolSchemas["zod_stop"] = objectSchema(map[string]any{"run": str("The run id.")}, "run")
+}
+
+// takePictures removes the pictures an ask carries (data addresses: ask.images) from the answer and returns them as MCP image contents.
+func takePictures(out map[string]any) []any {
+	ask, ok := out["ask"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	list, _ := ask["images"].([]any)
+	delete(ask, "images")
+	var pics []any
+	for _, v := range list {
+		s, _ := v.(string)
+		head, data, found := strings.Cut(s, ",")
+		if !found || !strings.HasPrefix(head, "data:image/") || !strings.HasSuffix(head, ";base64") {
+			continue
+		}
+		mime := strings.TrimSuffix(strings.TrimPrefix(head, "data:"), ";base64")
+		pics = append(pics, map[string]any{"type": "image", "data": data, "mimeType": mime})
+	}
+	return pics
 }
