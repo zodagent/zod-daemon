@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/zodagent/zod-daemon/hub"
 	"net"
 	"net/http"
 	"os"
@@ -58,6 +59,7 @@ type Daemon struct {
 	guesses  guessLimiter  // wrong pairings, counted per address
 	hub      hubStore      // the hub's files, the source of truth for the app (hubstore.go)
 	sessions sessionStore  // what each MCP client did, kept on disk for the app to show as a chat (sessions.go)
+	ghub     *hub.Hub      // the hub in Go (hubgo.go)
 	hub2     *hubHost      // the hub's loop as a sidecar (hubhost.go)
 	savings  savingsLedger // what the cost-saving layer spared the clients (savings.go)
 

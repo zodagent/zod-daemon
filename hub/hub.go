@@ -1,0 +1,446 @@
+package hub
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Caller says who asks. The daemon sets it, never a page or a client: Kind "owner" is the person's own window (a paired browser); Kind "mcp" is a third-party agent with its MCP
+// session and client name. A third party may do everything the person can (revised 2026-12-30); what it did is on its record.
+type Caller struct {
+	Kind    string `json:"kind"`
+	Session string `json:"session,omitempty"`
+	Client  string `json:"client,omitempty"`
+}
+
+func (c Caller) Owner() bool { return c.Kind == "owner" }
+
+// Request is one call of a route.
+type Request struct {
+	Method, Path, Search, Body string
+	Caller                     Caller
+	Site                       string // where the page was loaded from (the hub reads the site's own files, such as the wallpaper list, from there)
+}
+
+// Reply is the answer: a JSON body, or text, or a picture as a data address.
+type Reply struct {
+	Status  int     `json:"status"`
+	JSON    any     `json:"json,omitempty"`
+	Text    *string `json:"text,omitempty"`
+	DataURL string  `json:"dataUrl,omitempty"`
+}
+
+func jsonReply(v any, status ...int) Reply {
+	s := 200
+	if len(status) > 0 {
+		s = status[0]
+	}
+	return Reply{Status: s, JSON: v}
+}
+
+func textReply(s string, status int) Reply { return Reply{Status: status, Text: &s} }
+
+// SessionSource is what MCP clients did through the daemon, as the daemon records it (its sessions.go): the hub shows each as a read-only chat.
+type SessionSource interface {
+	Heads(limit int) []map[string]any // newest first; each { id, title, calls, failed, savedBytes, rawBytes, since, last }
+	Get(id string, limit int) (head map[string]any, calls []map[string]any, ok bool)
+	Remove(id string)
+}
+
+// Options is everything the hub needs from its host.
+type Options struct {
+	Files    Store
+	Secrets  Secrets
+	Fetch    func(req *http.Request) (*http.Response, error) // the network (the model provider, the site); http.DefaultClient.Do when nil
+	Version  string
+	Build    string
+	Origin   string
+	Notify   func(title, body string) // a desktop notification, best effort
+	Sessions SessionSource
+}
+
+// Hub answers the app's routes and runs its chats.
+type Hub struct {
+	o        Options
+	mu       sync.Mutex
+	settings map[string]any
+	subs     map[int]func(string)
+	nextSub  int
+	logs     []any
+	window   map[string]any
+	notes    *notes
+	chats    *chats
+	site     string
+}
+
+// New makes a hub and reads its settings.
+func New(o Options) *Hub {
+	if o.Fetch == nil {
+		o.Fetch = http.DefaultClient.Do
+	}
+	h := &Hub{o: o, subs: map[int]func(string){}, window: map[string]any{}}
+	h.notes = &notes{files: o.Files, emit: h.Emit, settings: h.Settings, raise: o.Notify}
+	h.chats = &chats{files: o.Files, emit: h.Emit}
+	h.chats.complete = h.complete
+	h.Refresh()
+	return h
+}
+
+func (h *Hub) readSettings() map[string]any {
+	m := map[string]any{}
+	if t, ok := h.o.Files.Read("workspace/settings.json"); ok {
+		var v map[string]any
+		if json.Unmarshal([]byte(t), &v) == nil && v != nil {
+			m = v
+		}
+	}
+	return m
+}
+
+// Refresh reads the settings again (the file is the truth; the daemon's app or an editor may have changed it).
+func (h *Hub) Refresh() map[string]any {
+	s := h.readSettings()
+	h.mu.Lock()
+	h.settings = s
+	h.mu.Unlock()
+	return s
+}
+
+// Settings is a copy of the settings as last read.
+func (h *Hub) Settings() map[string]any {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make(map[string]any, len(h.settings))
+	for k, v := range h.settings {
+		out[k] = v
+	}
+	return out
+}
+
+func (h *Hub) key(name string) string { return h.o.Secrets.Get(name) }
+
+// Subscribe listens to the hub's events (each one JSON text, as the page's chat socket had it); the returned func stops it.
+func (h *Hub) Subscribe(f func(string)) func() {
+	h.mu.Lock()
+	id := h.nextSub
+	h.nextSub++
+	h.subs[id] = f
+	h.mu.Unlock()
+	return func() { h.mu.Lock(); delete(h.subs, id); h.mu.Unlock() }
+}
+
+// Windows is how many windows listen.
+func (h *Hub) Windows() int { h.mu.Lock(); defer h.mu.Unlock(); return len(h.subs) }
+
+// Emit tells every window an event of a run ("" for no run).
+func (h *Hub) Emit(runID string, ev map[string]any) {
+	b, _ := json.Marshal(map[string]any{"type": "chat", "runId": runID, "event": ev})
+	h.mu.Lock()
+	fs := make([]func(string), 0, len(h.subs))
+	for _, f := range h.subs {
+		fs = append(fs, f)
+	}
+	h.mu.Unlock()
+	for _, f := range fs {
+		f(string(b))
+	}
+}
+
+// setSettings is a chat changing a setting (zod_set): kept in the settings file, and the open page is told.
+func (h *Hub) setSettings(patch map[string]any) {
+	next := h.readSettings()
+	for k, v := range patch {
+		next[k] = v
+	}
+	b, _ := json.MarshalIndent(next, "", "  ")
+	_ = h.o.Files.Write("workspace/settings.json", string(b))
+	h.Refresh()
+	h.Emit("", map[string]any{"kind": "state_patch", "patch": map[string]any{"settings": next}})
+}
+
+// complete is one answer from the linked model as text (labels, summaries).
+func (h *Hub) complete(ctx context.Context, prompt, system string) (string, error) {
+	p := providerOf(h.Settings(), h.key("llmApiKey"))
+	if !p.Ready {
+		return "", &hubErr{"no model is linked: " + p.Reason}
+	}
+	var msgs []map[string]any
+	if system != "" {
+		msgs = append(msgs, map[string]any{"role": "system", "content": system})
+	}
+	msgs = append(msgs, map[string]any{"role": "user", "content": prompt})
+	body, _ := json.Marshal(map[string]any{"model": p.Model, "stream": false, "messages": msgs})
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, p.Base+"/chat/completions", strings.NewReader(string(body)))
+	req.Header.Set("content-type", "application/json")
+	if p.Key != "" {
+		req.Header.Set("authorization", "Bearer "+p.Key)
+	}
+	res, err := h.o.Fetch(req)
+	if err != nil {
+		return "", err
+	}
+	defer res.Body.Close()
+	if res.StatusCode >= 300 {
+		return "", &hubErr{"the model answered " + http.StatusText(res.StatusCode)}
+	}
+	var j struct {
+		Choices []struct {
+			Message struct {
+				Content any `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if json.NewDecoder(res.Body).Decode(&j) != nil || len(j.Choices) == 0 {
+		return "", nil
+	}
+	return str(j.Choices[0].Message.Content), nil
+}
+
+type hubErr struct{ s string }
+
+func (e *hubErr) Error() string { return e.s }
+
+var (
+	modelSettings = map[string]bool{"llmBaseUrl": true, "llmModel": true, "decisionModel": true, "decisionBaseUrl": true}
+	secretKeys    = []string{"llmApiKey", "decisionApiKey"}
+	reLookTheme   = regexp.MustCompile(`^[\w-]{1,40}$`)
+	reLookWall    = regexp.MustCompile(`^(https?://|/)[^\s"')]+$`)
+	reShot        = regexp.MustCompile(`^/api/shots/([\w-]{1,80})$`)
+)
+
+// lookOK says whether a value is one the setup screen may set for the look: the appearance, the colour theme, the wallpaper.
+func lookOK(k string, v any) bool {
+	switch k {
+	case "appearance":
+		s, _ := v.(string)
+		return s == "dark" || s == "light" || s == "auto"
+	case "colorTheme":
+		s, ok := v.(string)
+		return ok && reLookTheme.MatchString(s)
+	case "wallUrl":
+		s, ok := v.(string)
+		return ok && len(s) <= 1500 && reLookWall.MatchString(s)
+	case "wallOn":
+		_, ok := v.(bool)
+		return ok
+	}
+	return false
+}
+
+func (h *Hub) linked() map[string]any {
+	p := providerOf(h.Settings(), h.key("llmApiKey"))
+	return map[string]any{"ready": p.Ready, "name": orDefault(sget(h.Settings(), "llmModel"), defaultModel), "hasKey": p.Key != "", "base": p.Base}
+}
+
+func (h *Hub) unified() Reply {
+	s := h.Refresh()
+	d := decisionOf(s, h.key)
+	dec := map[string]any{"ready": false, "name": "", "off": truthy(s["decisionOff"]), "base": orDefault(sget(s, "decisionBaseUrl"), sget(s, "llmBaseUrl"))}
+	if d != nil {
+		dec["ready"], dec["name"] = d.Ready, d.Model
+	}
+	return jsonReply(map[string]any{
+		"ok": true, "origin": h.o.Origin, "version": h.o.Version, "boot": "browser",
+		"app": map[string]any{"base": h.o.Origin + "/api", "namespaces": []string{"bootstrap", "state", "chat", "stop", "running", "confirm", "version", "unified"}, "pages": []any{}},
+		"model":    h.linked(),
+		"listener": map[string]any{"active": false},
+		"look": map[string]any{
+			"appearance": orDefault(sget(s, "appearance"), "dark"),
+			"colorTheme": orDefault(sget(s, "colorTheme"), "default"),
+			"wallUrl":    sget(s, "wallUrl"),
+		},
+		"decision": dec, "websockets": []any{}, "defaults": map[string]any{}, "browser": true,
+	})
+}
+
+func bodyMap(body string) map[string]any {
+	var m map[string]any
+	if body != "" && json.Unmarshal([]byte(body), &m) == nil && m != nil {
+		return m
+	}
+	return map[string]any{}
+}
+
+// Handle answers one request: the routes of the app, as the browser hub answered them.
+func (h *Hub) Handle(ctx context.Context, r Request) Reply {
+	method := strings.ToUpper(r.Method)
+	pathname := r.Path
+	if r.Site != "" {
+		h.mu.Lock()
+		h.site = r.Site
+		h.mu.Unlock()
+	}
+	path := strings.TrimRight(pathname, "/")
+	if path == "" {
+		path = "/"
+	}
+	var body map[string]any
+	if !strings.HasPrefix(pathname, "/api/files/") {
+		body = bodyMap(r.Body)
+	}
+
+	if strings.HasPrefix(pathname, "/api/files/") || path == "/api/files" {
+		return h.filesAPI(method, pathname, r.Body)
+	}
+	if path == "/api/settings/patch" && method == "POST" {
+		// the setup screen sets the provider, the models and the look: only these keys, merged into the settings (never a key or a permission)
+		patch := map[string]any{}
+		for k, v := range asMap(body["patch"]) {
+			if s, ok := v.(string); (modelSettings[k] && ok) || lookOK(k, v) {
+				_ = s
+				patch[k] = v
+			}
+		}
+		h.setSettings(patch)
+		keys := make([]string, 0, len(patch))
+		for k := range patch {
+			keys = append(keys, k)
+		}
+		return jsonReply(map[string]any{"ok": true, "set": keys})
+	}
+	if m := reShot.FindStringSubmatch(path); m != nil && method == "GET" {
+		if t, ok := h.o.Files.Read("shots/" + m[1] + ".txt"); ok && strings.HasPrefix(t, "data:") {
+			return Reply{Status: 200, DataURL: t}
+		}
+		return textReply("", 404)
+	}
+	switch path {
+	case "/api/bootstrap":
+		return jsonReply(map[string]any{"ok": true, "theme": "cursor-dark", "version": h.o.Version, "unified": "/api/unified", "remote": false})
+	case "/api/unified":
+		return h.unified()
+	case "/api/state":
+		if method != "POST" {
+			return jsonReply(map[string]any{"ok": false, "error": "not found"}, 404)
+		}
+		rest := map[string]any{}
+		for k, v := range asMap(body["settings"]) {
+			rest[k] = v
+		}
+		for _, k := range secretKeys {
+			if v, ok := rest[k]; ok {
+				if truthy(v) {
+					h.o.Secrets.Set(k, str(v))
+				}
+				delete(rest, k)
+			}
+		}
+		b, _ := json.MarshalIndent(rest, "", "  ")
+		_ = h.o.Files.Write("workspace/settings.json", string(b))
+		if p, ok := body["projects"]; ok && truthy(p) {
+			pb, _ := json.Marshal(p)
+			_ = h.o.Files.Write("workspace/projects.json", string(pb))
+		}
+		h.Refresh()
+		return jsonReply(map[string]any{"ok": true})
+	case "/api/log":
+		if method == "POST" {
+			h.mu.Lock()
+			h.logs = append(h.logs, body)
+			if len(h.logs) > 200 {
+				h.logs = h.logs[1:]
+			}
+			h.mu.Unlock()
+		}
+		return jsonReply(map[string]any{"ok": true})
+	case "/flow/zod/chats":
+		if method == "POST" {
+			if id := sessionChatID("chats/" + str(body["id"]) + ".md"); str(body["op"]) == "delete" && id != "" {
+				return jsonReply(h.sessionRemove(id))
+			}
+			return jsonReply(h.chats.op(body))
+		}
+		return jsonReply(map[string]any{"ok": true, "chats": h.chats.list()})
+	case "/flow/zod/ui":
+		if method == "POST" {
+			h.mu.Lock()
+			h.window = body
+			h.mu.Unlock()
+		}
+		return jsonReply(map[string]any{"ok": true})
+	case "/flow/zod/routines":
+		return jsonReply(map[string]any{"ok": true, "routines": []any{}, "safe": false, "ui": map[string]any{}})
+	case "/api/notifications/op":
+		return jsonReply(h.notes.op(body))
+	case "/api/workspace":
+		return jsonReply(map[string]any{"ok": true, "folder": "", "name": ""})
+	case "/api/schedules":
+		return jsonReply(map[string]any{"ok": true, "schedules": []any{}})
+	}
+	if strings.HasPrefix(path, "/api/") {
+		return h.more(ctx, method, path, r, body)
+	}
+	return jsonReply(map[string]any{"ok": false, "error": "not found"}, 404)
+}
+
+// more is the routes a later phase adds; until then they answer plainly that they are not here.
+func (h *Hub) more(ctx context.Context, method, path string, r Request, body map[string]any) Reply {
+	status := 404
+	if strings.HasPrefix(path, "/api/workspace") {
+		status = 200
+	}
+	return jsonReply(map[string]any{"ok": false, "error": "this route is not in the daemon's hub yet: " + path}, status)
+}
+
+func (h *Hub) filesAPI(method, pathname, body string) Reply {
+	rel := strings.TrimPrefix(pathname, "/api/files")
+	var parts []string
+	for _, p := range strings.Split(rel, "/") {
+		if p == "" {
+			continue
+		}
+		if u, err := url.PathUnescape(p); err == nil {
+			p = u
+		}
+		parts = append(parts, p)
+	}
+	rel = strings.Join(parts, "/")
+	mcpID := sessionChatID(rel) // what an MCP client did through the daemon: a read-only chat, read from the daemon
+	switch {
+	case method == "GET" && strings.HasSuffix(pathname, "/"):
+		entries := h.o.Files.List(rel)
+		if entries == nil {
+			entries = []Entry{}
+		}
+		if rel == "chats" {
+			entries = append(entries, h.sessionEntries()...)
+		}
+		return jsonReply(map[string]any{"ok": true, "entries": entries})
+	case method == "GET":
+		var t string
+		var ok bool
+		if mcpID != "" {
+			t, ok = h.sessionRead(mcpID)
+		} else {
+			t, ok = h.o.Files.Read(rel)
+		}
+		if !ok {
+			return textReply("", 404)
+		}
+		return textReply(t, 200)
+	case mcpID != "" && method == "DELETE":
+		return jsonReply(h.sessionRemove(mcpID))
+	case mcpID != "":
+		return jsonReply(map[string]any{"ok": true}) // a session is the daemon's record: the window cannot write it
+	case method == "PUT":
+		if err := h.o.Files.Write(rel, body); err != nil {
+			return jsonReply(map[string]any{"ok": false, "error": err.Error()}, 400)
+		}
+		if rel == "workspace/settings.json" {
+			h.Refresh()
+		}
+		return jsonReply(map[string]any{"ok": true})
+	case method == "DELETE":
+		_ = h.o.Files.Remove(rel)
+		return jsonReply(map[string]any{"ok": true})
+	}
+	return jsonReply(map[string]any{"ok": false, "error": "not found"}, 404)
+}

@@ -205,6 +205,14 @@ func killTreeCmd(c *exec.Cmd) {
 // hubHostRun keeps the sidecar up for as long as the daemon runs: it starts it, waits for its end, and starts it again after a pause that grows (at most five minutes). No
 // runtime is not an error: it is said in the status, and looked for again every half minute (the person may be installing it).
 func (d *Daemon) hubHostRun(stop <-chan struct{}) {
+	if hubEngineGo() { // the hub is in this process: nothing to start
+		d.hub2.set("running", "")
+		d.hub2.mu.Lock()
+		d.hub2.since = time.Now()
+		d.hub2.mu.Unlock()
+		<-stop
+		return
+	}
 	pause := 2 * time.Second
 	triedInstall := false
 	for {
@@ -287,6 +295,9 @@ var errHubDown = errors.New("the Zod hub is not running on this daemon (zod-daem
 
 // hubCall sends one request to the sidecar. The caller is set here, by the daemon, never taken from what a page or a client sent.
 func (d *Daemon) hubCall(ctx context.Context, req map[string]any) (hubReply, error) {
+	if hubEngineGo() {
+		return d.goHubCall(ctx, req), nil
+	}
 	base, token, ok := d.hub2.target()
 	if !ok {
 		return hubReply{}, errHubDown
@@ -359,6 +370,10 @@ func (d *Daemon) hubHostAPI(w http.ResponseWriter, r *http.Request) {
 
 // hubEvents passes the hub's events on, as they come, to a window.
 func (d *Daemon) hubEvents(w http.ResponseWriter, r *http.Request) {
+	if hubEngineGo() {
+		d.goHubEvents(w, r)
+		return
+	}
 	base, token, ok := d.hub2.target()
 	if !ok {
 		writeJSON(w, 503, map[string]any{"ok": false, "error": errHubDown.Error()})
