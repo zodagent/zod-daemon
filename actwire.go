@@ -79,6 +79,9 @@ func (d *Daemon) desktopEnv(ctx context.Context, window string) hub.ActEnv {
 			args := map[string]any{}
 			if window != "" {
 				args["window"] = window
+				if err := d.toolOnce(ctx, "computer_focus", map[string]any{"title": window}); err != nil { // keys and clicks go to the window in front: it is brought there first
+					return hub.Page{}, err
+				}
 			}
 			res := d.callTool(ctx, "computer_controls", args)
 			if res["isError"] == true {
@@ -101,16 +104,26 @@ func (d *Daemon) desktopEnv(ctx context.Context, window string) hub.ActEnv {
 			return p, nil
 		},
 		Do: func(ctx context.Context, action string, args map[string]any) error {
+			in := map[string]any{} // every step names the window it is for: the one in front may be another by now
+			if window != "" {
+				in["window"] = window
+			}
+			with := func(m map[string]any) map[string]any {
+				for k, v := range in {
+					m[k] = v
+				}
+				return m
+			}
 			switch action {
 			case "click":
-				return d.toolOnce(ctx, "computer_click", map[string]any{"name": args["target"]})
+				return d.toolOnce(ctx, "computer_click", with(map[string]any{"name": args["target"]}))
 			case "type":
-				if err := d.toolOnce(ctx, "computer_click", map[string]any{"name": args["target"]}); err != nil {
+				if err := d.toolOnce(ctx, "computer_click", with(map[string]any{"name": args["target"]})); err != nil {
 					return err
 				}
-				return d.toolOnce(ctx, "computer_type", map[string]any{"text": args["text"]})
+				return d.toolOnce(ctx, "computer_type", with(map[string]any{"text": args["text"]}))
 			case "press":
-				return d.toolOnce(ctx, "computer_key", map[string]any{"keys": args["key"]})
+				return d.toolOnce(ctx, "computer_key", with(map[string]any{"keys": args["key"]}))
 			case "wait":
 				return d.toolOnce(ctx, "computer_wait", map[string]any{"seconds": args["seconds"]})
 			}

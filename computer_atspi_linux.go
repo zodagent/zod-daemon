@@ -281,12 +281,9 @@ func (l *linuxDesk) controls(ctx context.Context, win winInfo) ([]ctrlInfo, erro
 					continue
 				}
 				role, nm := a.roleName(it.r), strings.TrimSpace(a.name(it.r))
-				switch strings.ToLower(role) {
-				case "push button", "toggle button", "check box", "radio button", "menu item", "link", "text", "entry", "password text", "combo box", "page tab", "list item", "tree item", "spin button", "slider":
-					if nm != "" && !seen[role+nm] {
-						seen[role+nm] = true
-						out = append(out, ctrlInfo{Role: role, Name: nm})
-					}
+				if nm != "" && !inertRoles[strings.ToLower(role)] && !seen[role+nm] {
+					seen[role+nm] = true
+					out = append(out, ctrlInfo{Role: role, Name: nm})
 				}
 			}
 			if it.depth < 16 {
@@ -299,3 +296,8 @@ func (l *linuxDesk) controls(ctx context.Context, win winInfo) ([]ctrlInfo, erro
 	})
 	return out, err
 }
+
+// inertRoles are what a window is made of but a person does not press: containers, text that only labels, pictures.
+var inertRoles = map[string]bool{"frame": true, "panel": true, "filler": true, "scroll pane": true, "viewport": true, "separator": true, "window": true, "dialog": true, "application": true,
+	"section": true, "redundant object": true, "header": true, "tool bar": true, "menu bar": true, "status bar": true, "image": true, "label": true, "static": true, "heading": true,
+	"paragraph": true, "document frame": true, "document web": true, "unknown": true, "list": true, "tree": true, "table": true, "icon": true, "canvas": true, "tooltip": true}

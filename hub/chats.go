@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -17,10 +18,17 @@ import (
 var reChatID = regexp.MustCompile(`^[\w.-]{1,80}$`)
 
 type chats struct {
+	mu       sync.Mutex
+	seen     map[string]chatSeen // what a chat file looked like when it was last read: a list reads only the files that changed
 	files    Store
 	emit     func(runID string, ev map[string]any)
 	complete func(ctx context.Context, prompt, system string) (string, error)
 	stop     func(id string)
+}
+
+type chatSeen struct {
+	size, mtime int64
+	info        *chatInfo // nil: not a chat
 }
 
 type chatInfo struct {
@@ -49,18 +57,33 @@ func (c *chats) save(r *Run) error {
 // list is every chat, newest first.
 func (c *chats) list() []chatInfo {
 	out := []chatInfo{}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.seen == nil {
+		c.seen = map[string]chatSeen{}
+	}
+	now := map[string]chatSeen{}
 	for _, e := range c.files.List("chats") {
 		if e.Dir || !strings.HasSuffix(e.Name, ".md") {
 			continue
 		}
-		if r := c.read(strings.TrimSuffix(e.Name, ".md")); r != nil {
-			title := r.Title
-			if title == "" {
-				title = "New chat"
+		s, ok := c.seen[e.Name]
+		if !ok || s.size != e.Size || s.mtime != e.MTime {
+			s = chatSeen{size: e.Size, mtime: e.MTime}
+			if r := c.read(strings.TrimSuffix(e.Name, ".md")); r != nil {
+				title := r.Title
+				if title == "" {
+					title = "New chat"
+				}
+				s.info = &chatInfo{r.ID, title, r.UpdatedAt, r.Folder, len(r.Messages)}
 			}
-			out = append(out, chatInfo{r.ID, title, r.UpdatedAt, r.Folder, len(r.Messages)})
+		}
+		now[e.Name] = s
+		if s.info != nil {
+			out = append(out, *s.info)
 		}
 	}
+	c.seen = now
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Updated > out[j].Updated })
 	return out
 }

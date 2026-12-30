@@ -204,3 +204,54 @@ func TestAgentCanChangeTheWindowsOwnSettings(t *testing.T) {
 		t.Fatal("a key is not a setting an agent can set through zod_settings")
 	}
 }
+
+// Backup writes one readable file into the chosen folder (through the daemon's file tools), leaves out what holds a key, and restores from the newest.
+func TestBackupAndRestore(t *testing.T) {
+	h, fs, _ := harness(t, &scripted{}, map[string]any{"backupFolder": "/b"})
+	files := map[string]string{}
+	h.o.Link = writeLink{files: files}
+	_ = fs.Write("chats/a.md", "# a\n\n- id: a\n")
+	_ = fs.Write("notes.md", "my key is sk-abcdefghijklmnopqrstuvwxyz123456")
+	_ = fs.Write("journal/a.md", "skipped")
+	r := h.backup(context.Background(), "/api/backup/run", map[string]any{})
+	if r["ok"] != true || r["skipped"] != 1 {
+		t.Fatalf("%v", r)
+	}
+	var wrote string
+	for p, c := range files {
+		wrote = p
+		if strings.Contains(c, "sk-abcdef") || strings.Contains(c, "journal/a.md") {
+			t.Fatalf("a key or a skipped file left: %s", p)
+		}
+	}
+	_ = fs.Remove("chats/a.md")
+	rs := h.backup(context.Background(), "/api/backup/restore", map[string]any{})
+	if rs["ok"] != true {
+		t.Fatalf("%v (wrote %s)", rs, wrote)
+	}
+	if _, ok := fs.Read("chats/a.md"); !ok {
+		t.Fatal("not restored")
+	}
+}
+
+type writeLink struct {
+	fakeLink
+	files map[string]string
+}
+
+func (w writeLink) Call(_ context.Context, name string, args map[string]any, _ string) CallResult {
+	switch name {
+	case "fs_write":
+		w.files[str(args["path"])] = str(args["content"])
+		return CallResult{OK: true, Text: "ok"}
+	case "fs_list":
+		var es []any
+		for p := range w.files {
+			es = append(es, map[string]any{"type": "file", "name": p[strings.LastIndex(p, "/")+1:]})
+		}
+		return CallResult{OK: true, Text: jsonString(map[string]any{"entries": es})}
+	case "fs_read":
+		return CallResult{OK: true, Text: w.files[str(args["path"])]}
+	}
+	return CallResult{}
+}

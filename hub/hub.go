@@ -429,6 +429,8 @@ func (h *Hub) Handle(ctx context.Context, r Request) Reply {
 		return jsonReply(h.chats.compact(ctx, str(body["runId"]), 4))
 	case "/api/models":
 		return h.models(ctx, r.Search)
+	case "/api/backup", "/api/backup/run", "/api/backup/restore":
+		return jsonReply(h.backup(ctx, path, body))
 	case "/api/mentions":
 		h.Refresh()
 		q, _ := url.ParseQuery(strings.TrimPrefix(r.Search, "?"))
