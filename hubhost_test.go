@@ -19,6 +19,7 @@ func hubDaemon(t *testing.T) (*Daemon, string) {
 		t.Skip("no bun on this computer")
 	}
 	t.Setenv("ZOD_DAEMON_BUN", bun)
+	t.Setenv("ZOD_HUB_WAIT_MS", "600")
 	d, srv := testDaemon(t)
 	d.port = portOf(t, srv.URL)
 	stop := make(chan struct{})
@@ -186,4 +187,43 @@ func TestHubSaysWhenThereIsNoRuntime(t *testing.T) {
 func TestOSNotifyNeverFails(t *testing.T) {
 	t.Setenv("PATH", "") // no notify-send, no osascript: nothing to show it with is not an error
 	osNotify("Zod needs your OK", "a client was refused")
+}
+
+func TestListenModeAnswersTheOwnersChatFromAnMCPClient(t *testing.T) {
+	d, url := hubDaemon(t)
+	d.sessions.open("mcp-l", "claude-code", "1", false)
+	tok := d.tokens.issue("test browser", "test")
+	if first := step(t, d, "mcp-l", "zod_listen", map[string]any{}); first["state"] != "idle" {
+		t.Fatalf("attach: %v", first)
+	}
+	// the owner chats in the app; no model is set up, and nobody but the listener could answer
+	body := `{"method":"POST","path":"/api/chat","body":"{\"runId\":\"c1\",\"prompt\":\"say hello\"}"}`
+	if code, out := do(t, "POST", url+"/api/daemon/hubhost/call", tok, "", body); code != 200 || out["ok"] != true {
+		t.Fatalf("chat: %d %v", code, out)
+	}
+	r := step(t, d, "mcp-l", "zod_listen", map[string]any{})
+	ask, _ := r["ask"].(map[string]any)
+	if r["state"] != "ask" || ask["run"] != "c1" || ask["request"] != "say hello" {
+		t.Fatalf("the ask: %v", r)
+	}
+	// answering also waits for the next ask: the run ends, so the loop goes idle
+	end := step(t, d, "mcp-l", "zod_listen", map[string]any{"answer": map[string]any{"id": ask["id"], "text": "Hello from the listener."}})
+	if end["state"] != "idle" {
+		t.Fatalf("after the answer: %v", end)
+	}
+	var text string
+	for i := 0; i < 40; i++ {
+		b, _ := os.ReadFile(filepath.Join(hubFilesDir(), "chats", "c1.md"))
+		if text = string(b); strings.Contains(text, "Hello from the listener.") {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !strings.Contains(text, "Hello from the listener.") {
+		t.Fatalf("the chat file in the daemon's folder: %q", text)
+	}
+	// a client cannot listen with the app's own door, and it stops cleanly
+	if st := step(t, d, "mcp-l", "zod_listen", map[string]any{"stop": true}); st["state"] != "stopped" {
+		t.Fatalf("stop: %v", st)
+	}
 }

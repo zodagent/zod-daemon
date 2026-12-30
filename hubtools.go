@@ -17,6 +17,7 @@ const hubStartDesc = "Give Zod a task and let it run the steps. Zod's decision m
 	"Use it for work that is several steps of this computer's tools; for a single tool call, call the tool."
 const hubNextDesc = "Answer the ask that zod_start (or the last zod_next) returned, and get the next ask or the end. answer = {id, text?, calls?: [{name, arguments}], result?}: text for words, calls for a tool call you chose, result for a call you ran yourself. With no answer it waits for the run's next ask (state running)."
 const hubStopDesc = "Stop a run of zod_start."
+const hubListenDesc = "Listen to Zod: while you call this in a loop, the model's part of the person's own Zod chats is answered by you instead of by their configured model (the words, the arguments the decision model could not read). Returns {state:\"ask\", ask:{id, run, kind, instruction, request, ...}} to answer by calling zod_listen again with answer:{id, text? | calls:[{name, arguments}]}, or {state:\"idle\"} (call again). stop:true ends it, and their own model answers again. Use it only when the person told you to listen (prompt listen-to-zod)."
 
 func hubSession(ctx context.Context) (map[string]any, error) {
 	c := callerOf(ctx)
@@ -33,7 +34,7 @@ func hubStep(step string) func(d *Daemon, ctx context.Context, args map[string]a
 			return nil, err
 		}
 		body := map[string]any{}
-		for _, k := range []string{"task", "tools", "run", "answer"} { // only these: nothing else of what a client sends goes on
+		for _, k := range []string{"task", "tools", "run", "answer", "stop"} { // only these: nothing else of what a client sends goes on
 			if v, ok := args[k]; ok {
 				body[k] = v
 			}
@@ -64,6 +65,7 @@ func init() {
 		tool{Name: "zod_start", Group: "hub", Desc: hubStartDesc, Local: hubStep("start")},
 		tool{Name: "zod_next", Group: "hub", Desc: hubNextDesc, Local: hubStep("next")},
 		tool{Name: "zod_stop", Group: "hub", Desc: hubStopDesc, Local: hubStep("stop")},
+		tool{Name: "zod_listen", Group: "hub", Desc: hubListenDesc, Local: hubStep("listen")},
 	)
 	toolSchemas["zod_start"] = objectSchema(map[string]any{
 		"task":  str("What to do, in the person's words."),
@@ -76,5 +78,12 @@ func init() {
 			"calls": map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
 		}},
 	}, "run")
+	toolSchemas["zod_listen"] = objectSchema(map[string]any{
+		"answer": map[string]any{"type": "object", "description": "Your answer to the ask that is out: {id, text?, calls?: [{name, arguments}]}.", "properties": map[string]any{
+			"id": str("The ask's id."), "text": str("Words."),
+			"calls": map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
+		}},
+		"stop": map[string]any{"type": "boolean", "description": "Stop listening."},
+	})
 	toolSchemas["zod_stop"] = objectSchema(map[string]any{"run": str("The run id.")}, "run")
 }
