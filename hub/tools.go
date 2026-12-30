@@ -682,7 +682,7 @@ func (h *Hub) notificationsManage(r *run, a map[string]any) (bool, string) {
 }
 
 func (h *Hub) zodSettings(r *run, a map[string]any) (bool, string) {
-	keys := theTexts().SettingKeys
+	keys := allSettingKeys()
 	now := h.Settings()
 	op, key := orDefault(str(a["op"]), "get"), str(a["key"])
 	show := func(k string) map[string]any {
@@ -759,6 +759,32 @@ func (h *Hub) zodSettings(r *run, a map[string]any) (bool, string) {
 	return true, fmt.Sprintf("%s is now %v (it was %v: to undo, set it back to that)", key, val, was)
 }
 
+// uiOnlyKeys are settings only the window draws from (its look and what it remembers): an agent may read and change them like the person does in the window. No secret is here.
+var uiOnlyKeys = map[string]map[string]any{
+	"wallUploads":    {"type": "json", "about": "The wallpapers the person added (addresses of uploaded pictures)."},
+	"wallTheme":      {"type": "text", "about": "The colour theme that goes with the wallpaper."},
+	"wallTarget":     {"type": "text", "about": "Where the wallpaper is shown."},
+	"wallFavs":       {"type": "json", "about": "The wallpapers the person marked as favourites."},
+	"wallDesktopUrl": {"type": "text", "about": "The picture set as the computer's desktop."},
+	"customTheme":    {"type": "json", "about": "A colour theme the person made (its colours)."},
+	"themeKept":      {"type": "json", "about": "The colour themes the person kept."},
+	"themeWords":     {"type": "text", "about": "The words the current theme was made from."},
+	"uiFont":         {"type": "text", "about": "The interface font."},
+	"cTheme":         {"type": "text", "about": "The chosen colour theme's name."},
+}
+
+// allSettingKeys are the settings the app lists plus the ones only the window uses.
+func allSettingKeys() map[string]map[string]any {
+	out := map[string]map[string]any{}
+	for k, v := range theTexts().SettingKeys {
+		out[k] = v
+	}
+	for k, v := range uiOnlyKeys {
+		out[k] = v
+	}
+	return out
+}
+
 // checkSetting is the value as the setting takes it, or why not.
 func checkSetting(key string, def map[string]any, v any) (any, string) {
 	switch str(def["type"]) {
@@ -785,6 +811,18 @@ func checkSetting(key string, def map[string]any, v any) (any, string) {
 			return n, ""
 		}
 		return nil, fmt.Sprintf("%s is a number from %v to %v", key, def["min"], def["max"])
+	}
+	if str(def["type"]) == "json" {
+		if s, ok := v.(string); ok {
+			var parsed any
+			if json.Unmarshal([]byte(s), &parsed) == nil {
+				v = parsed
+			}
+		}
+		if b, _ := json.Marshal(v); len(b) <= 20000 {
+			return v, ""
+		}
+		return nil, key + " is too long (20,000 characters at most)"
 	}
 	if s, ok := v.(string); ok && len(s) <= 300 {
 		return s, ""

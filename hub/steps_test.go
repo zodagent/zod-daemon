@@ -64,6 +64,9 @@ func TestStepDelegatesAndAsksOnceForTheReply(t *testing.T) {
 	if end["state"] != "done" || end["reply"] != "Nothing is kept." {
 		t.Fatalf("%v", end)
 	}
+	for i := 0; i < 100 && h.runner.isRunning(str(out["run"])); i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
 	if h.runner.isRunning(str(out["run"])) {
 		t.Fatal("the run is still going")
 	}

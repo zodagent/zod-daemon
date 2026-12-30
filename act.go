@@ -201,15 +201,23 @@ func browserAct(d *Daemon, ctx context.Context, a map[string]any) (any, error) {
 	if goal == "" {
 		return nil, errors.New("goal is needed")
 	}
-	conf, err := loadLLM()
-	if err != nil {
-		return nil, err
-	}
 	tab := a["tabId"]
+	var err error
 	if u := argStr(a, "url"); u != "" {
 		if tab, err = d.recipeTab(ctx, u); err != nil {
 			return nil, err
 		}
+	}
+	if d != nil && d.goHub().DecisionReady() { // the decision model is the root: it chooses each step (hub/act.go); the loop below is the fallback for a daemon with only a chat model
+		out, err := d.decisionAct(ctx, goal, d.browserEnv(ctx, tab), a)
+		if err == nil {
+			out["tabId"] = tab
+		}
+		return out, err
+	}
+	conf, err := loadLLM()
+	if err != nil {
+		return nil, errors.New("browser_act needs the decision model (Settings > Models): it chooses each step. (A chat model set in ZOD_DAEMON_LLM_URL is the fallback: " + err.Error() + ")")
 	}
 	env := actEnv{
 		ask: func(system, user string) (string, error) { return conf.complete(ctx, system, user) },

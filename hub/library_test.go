@@ -182,3 +182,25 @@ func TestColoursFromTheDecisionModel(t *testing.T) {
 		t.Fatal("no words asked for")
 	}
 }
+
+// An agent can change every setting the window draws from, the ones the app lists and the look's own, and the window is told; a secret is not a setting.
+func TestAgentCanChangeTheWindowsOwnSettings(t *testing.T) {
+	h, _, ev := harness(t, &scripted{}, nil)
+	r := newRun(h, context.Background(), "s1", runExtra{})
+	r.settings = h.Settings()
+	for key, val := range map[string]string{"uiFont": "Inter", "wallFavs": `["https://x/a.jpg"]`, "customTheme": `{"main":"#ff0000"}`, "sound": "off"} {
+		if ok, said := h.zodSettings(r, map[string]any{"op": "set", "key": key, "value": val}); !ok {
+			t.Fatalf("%s: %s", key, said)
+		}
+	}
+	s := h.Settings()
+	if s["uiFont"] != "Inter" || s["sound"] != false || asMap(s["customTheme"])["main"] != "#ff0000" || len(asList(s["wallFavs"])) != 1 {
+		t.Fatalf("%v", s)
+	}
+	if !contains(ev.kinds(), "state_patch") {
+		t.Fatal("the window was not told")
+	}
+	if ok, _ := h.zodSettings(r, map[string]any{"op": "set", "key": "llmApiKey", "value": "sk-x"}); ok {
+		t.Fatal("a key is not a setting an agent can set through zod_settings")
+	}
+}

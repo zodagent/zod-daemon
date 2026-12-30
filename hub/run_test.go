@@ -43,6 +43,10 @@ func (s *scripted) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if s.chat != nil {
 			text, calls = s.chat(s.chats, body)
 		}
+		if body["stream"] == false { // a plain answer (a summary, a label, a consulted step)
+			_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": text}}}})
+			return
+		}
 		w.Header().Set("content-type", "text/event-stream")
 		if text != "" {
 			c, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"content": text}}}})

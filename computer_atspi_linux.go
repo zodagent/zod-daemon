@@ -259,3 +259,43 @@ func (l *linuxDesk) grabFocus(ctx context.Context, win winInfo) error {
 		return nil
 	})
 }
+
+// controls are the visible named controls of a window, in reading order (breadth first, so what is near the top comes first), at most 150.
+func (l *linuxDesk) controls(ctx context.Context, win winInfo) ([]ctrlInfo, error) {
+	var out []ctrlInfo
+	err := l.atspiRun(ctx, func(a *atspi) error {
+		type item struct {
+			r     atspiRef
+			depth int
+		}
+		queue := []item{{win.ref.(atspiRef), 0}}
+		seen := map[string]bool{}
+		for n := 0; len(queue) > 0 && n < 4000 && len(out) < 150; n++ {
+			it := queue[0]
+			queue = queue[1:]
+			if a.ctx.Err() != nil {
+				break
+			}
+			if it.depth > 0 {
+				if st := a.state(it.r); st != nil && !st[stateShowing] {
+					continue
+				}
+				role, nm := a.roleName(it.r), strings.TrimSpace(a.name(it.r))
+				switch strings.ToLower(role) {
+				case "push button", "toggle button", "check box", "radio button", "menu item", "link", "text", "entry", "password text", "combo box", "page tab", "list item", "tree item", "spin button", "slider":
+					if nm != "" && !seen[role+nm] {
+						seen[role+nm] = true
+						out = append(out, ctrlInfo{Role: role, Name: nm})
+					}
+				}
+			}
+			if it.depth < 16 {
+				for _, c := range a.children(it.r) {
+					queue = append(queue, item{c, it.depth + 1})
+				}
+			}
+		}
+		return nil
+	})
+	return out, err
+}

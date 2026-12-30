@@ -539,7 +539,7 @@ func (h *Hub) filesAPI(method, pathname, body string) Reply {
 			return jsonReply(map[string]any{"ok": false, "error": err.Error()}, 400)
 		}
 		if rel == "workspace/settings.json" {
-			h.Refresh()
+			h.Emit("", map[string]any{"kind": "state_patch", "patch": map[string]any{"settings": h.Refresh()}}) // whoever wrote it (an agent, an editor), the window follows
 		}
 		return jsonReply(map[string]any{"ok": true})
 	case method == "DELETE":
