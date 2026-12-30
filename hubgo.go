@@ -10,15 +10,14 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/zodagent/zod-daemon/hub"
 )
 
-// The hub in Go (package hub), running inside this daemon. ZOD_HUB_ENGINE=go uses it in place of the Bun sidecar of hubhost.go; the sidecar goes when the Go hub has everything.
-
-func hubEngineGo() bool { return os.Getenv("ZOD_HUB_ENGINE") == "go" }
+// The hub's adapters to this daemon: its files on this daemon's disk, its model keys, the daemon's tools and HTTP API in process, and the sessions of MCP clients.
 
 // hubDisk is the hub's files on this daemon's disk (hub/files), through the store that tells every window of each change.
 type hubDisk struct{ s *hubStore }
@@ -210,7 +209,8 @@ func (d *Daemon) goHub() *hub.Hub {
 			Version:  Version,
 			Sessions: hubSessions{&d.sessions},
 			Link:     hubLink{d},
-			Notify:   func(t, b string) { go osNotify(t, b) },
+			StepWait: hubWait(), ListenWait: hubWait(),
+			Notify: func(t, b string) { go osNotify(t, b) },
 		})
 		go func() { // what the daemon ran for a routine while the app was closed is brought in, as the page used to do
 			tick := time.NewTicker(time.Minute)
@@ -293,3 +293,14 @@ func (d *Daemon) goHubEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 var _ = filepath.Join
+
+// hubCall sends one request to the hub. The caller is set by the daemon, never taken from what a page or a client sent.
+func (d *Daemon) hubCall(ctx context.Context, req map[string]any) (hubReply, error) {
+	return d.goHubCall(ctx, req), nil
+}
+
+// hubWait is how long a zod_next or zod_listen waits for the next ask (ZOD_HUB_WAIT_MS shortens it, for tests); 0 is the hub's own (20 and 25 seconds).
+func hubWait() time.Duration {
+	n, _ := strconv.Atoi(os.Getenv("ZOD_HUB_WAIT_MS"))
+	return time.Duration(n) * time.Millisecond
+}

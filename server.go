@@ -63,7 +63,6 @@ type Daemon struct {
 	apiOnce  sync.Once
 	apiH     http.Handler  // the daemon's own HTTP API, for the in-process hub
 	ghub     *hub.Hub      // the hub in Go (hubgo.go)
-	hub2     *hubHost      // the hub's loop as a sidecar (hubhost.go)
 	savings  savingsLedger // what the cost-saving layer spared the clients (savings.go)
 
 	activity activityLog  // who called which tool: the feed the Zod app shows (activity.go); no arguments, no results
@@ -85,7 +84,6 @@ func newDaemon(admin string, logf func(string, ...any)) *Daemon {
 		logf:     logf,
 		clients:  map[*extClient]struct{}{},
 		waiting:  map[int64]chan result{},
-		hub2:     newHubHost(),
 	}
 }
 

@@ -4,50 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
-
-// hubDaemon starts a daemon with its hub sidecar (the real bundle, run by the real Bun). It skips when there is no Bun on this computer.
-func hubDaemon(t *testing.T) (*Daemon, string) {
-	t.Helper()
-	bun, err := exec.LookPath("bun")
-	if err != nil {
-		t.Skip("no bun on this computer")
-	}
-	t.Setenv("ZOD_DAEMON_BUN", bun)
-	t.Setenv("ZOD_HUB_WAIT_MS", "600")
-	d, srv := testDaemon(t)
-	d.port = portOf(t, srv.URL)
-	stop := make(chan struct{})
-	t.Cleanup(func() { close(stop) })
-	go d.hubHostRun(stop)
-	for i := 0; i < 200; i++ {
-		if d.hub2.snapshot()["running"] == true {
-			return d, srv.URL
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	t.Fatalf("the hub did not start: %v", d.hub2.snapshot())
-	return nil, ""
-}
-
-func portOf(t *testing.T, u string) int {
-	t.Helper()
-	i := strings.LastIndex(u, ":")
-	n := 0
-	for _, c := range u[i+1:] {
-		n = n*10 + int(c-'0')
-	}
-	return n
-}
-
-func mcpCtx(session string) context.Context {
-	return withCaller(context.Background(), caller{session: session, name: "claude-code"})
-}
 
 // step calls a hub tool as an MCP client and returns what the client's model would read.
 func step(t *testing.T, d *Daemon, session, tool string, args map[string]any) map[string]any {
@@ -64,8 +25,9 @@ func step(t *testing.T, d *Daemon, session, tool string, args map[string]any) ma
 	return out
 }
 
-func TestHubSidecarRunsTheLoopForAnMCPClient(t *testing.T) {
-	d, _ := hubDaemon(t)
+func TestHubRunsTheLoopForAnMCPClient(t *testing.T) {
+	t.Setenv("ZOD_HUB_WAIT_MS", "600")
+	d, _ := testDaemon(t)
 	d.sessions.open("mcp-a", "claude-code", "1", false)
 	file := filepath.Join(t.TempDir(), "note.txt")
 	if err := os.WriteFile(file, []byte("the answer is 42"), 0o600); err != nil {
@@ -111,7 +73,9 @@ func TestHubSidecarRunsTheLoopForAnMCPClient(t *testing.T) {
 func jsonOf(v any) string { b, _ := json.Marshal(v); return string(b) }
 
 func TestHubRoutesAreOpenToThePairedBrowserAndTheAdminToken(t *testing.T) {
-	d, url := hubDaemon(t)
+	t.Setenv("ZOD_HUB_WAIT_MS", "600")
+	d, srv := testDaemon(t)
+	url := srv.URL
 	body := `{"method":"GET","path":"/api/running"}`
 	if code, out := do(t, "POST", url+"/api/daemon/hubhost/call", d.admin, "", body); code != 200 {
 		t.Fatalf("the admin token (an MCP client) reaches the hub's routes like the person's window: %d %v", code, out)
@@ -168,20 +132,6 @@ func TestHubToolsAreOfferedToMCPClientsAndNotToTheZodApp(t *testing.T) {
 	if res["isError"] != true {
 		t.Fatalf("the app must use its own route: %v", res)
 	}
-	// and with no hub running the tool says so
-	res = d.callTool(mcpCtx("mcp-a"), "zod_start", map[string]any{"task": "x"})
-	if res["isError"] != true || !strings.Contains(jsonOf(res), "not running") {
-		t.Fatalf("no hub: %v", res)
-	}
-}
-
-func TestHubSaysWhenThereIsNoRuntime(t *testing.T) {
-	t.Setenv("ZOD_DAEMON_BUN", filepath.Join(t.TempDir(), "nobun"))
-	d, _ := testDaemon(t)
-	t.Setenv("PATH", "")
-	if _, err := d.hubStartOnce(); err == nil || d.hub2.snapshot()["state"] != "no-runtime" {
-		t.Fatalf("state: %v %v", d.hub2.snapshot(), err)
-	}
 }
 
 func TestOSNotifyNeverFails(t *testing.T) {
@@ -190,7 +140,9 @@ func TestOSNotifyNeverFails(t *testing.T) {
 }
 
 func TestListenModeAnswersTheOwnersChatFromAnMCPClient(t *testing.T) {
-	d, url := hubDaemon(t)
+	t.Setenv("ZOD_HUB_WAIT_MS", "600")
+	d, srv := testDaemon(t)
+	url := srv.URL
 	d.sessions.open("mcp-l", "claude-code", "1", false)
 	tok := d.tokens.issue("test browser", "test")
 	if first := step(t, d, "mcp-l", "zod_listen", map[string]any{}); first["state"] != "idle" {
@@ -259,4 +211,8 @@ func TestPicturesOfAnAskComeAsPicturesNotText(t *testing.T) {
 	if takePictures(map[string]any{"state": "done"}) != nil {
 		t.Fatal("no ask, no pictures")
 	}
+}
+
+func mcpCtx(session string) context.Context {
+	return withCaller(context.Background(), caller{session: session, name: "claude-code"})
 }

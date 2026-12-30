@@ -27,7 +27,7 @@ const (
 	viaScript      = "script"
 	sessionHeader  = "Mcp-Session-Id"
 	onBehalfHeader = "X-Zod-On-Behalf"
-	hubHeader      = "X-Zod-Hub" // "1" from the hub sidecar (with the admin token)
+	hubHeader      = "X-Zod-Hub" // "1" from the hub's own tool calls (with the admin token)
 	labelHub       = "zod-hub"
 	clientHeader   = "X-Zod-Client"
 	taskHeader     = "X-Zod-Task"

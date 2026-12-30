@@ -15,7 +15,6 @@ import (
 
 // The Go hub behind the daemon's own store: a chat file written through the hub's route is on the daemon's disk, and the model key stays out of it.
 func TestGoHubOnDaemonStore(t *testing.T) {
-	t.Setenv("ZOD_HUB_ENGINE", "go")
 	d, _ := testDaemon(t)
 	ctx := context.Background()
 	owner := map[string]any{"kind": "owner"}
@@ -43,7 +42,6 @@ func TestGoHubOnDaemonStore(t *testing.T) {
 
 // A chat run through the Go hub uses the daemon's own tools in process (no token, no HTTP), shows each call as a step and saves the chat on the daemon's disk.
 func TestGoHubRunUsesDaemonTools(t *testing.T) {
-	t.Setenv("ZOD_HUB_ENGINE", "go")
 	d, _ := testDaemon(t)
 	dir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(dir, "hello.txt"), []byte("hi"), 0o600)
@@ -83,7 +81,7 @@ func TestGoHubRunUsesDaemonTools(t *testing.T) {
 
 // An MCP client reaches the Go hub through zod_start / zod_next, as the sidecar's tools did: its session names the caller, and another session cannot touch its run.
 func TestGoHubStepToolsOverMCP(t *testing.T) {
-	t.Setenv("ZOD_HUB_ENGINE", "go")
+	t.Setenv("ZOD_HUB_WAIT_MS", "600")
 	d, _ := testDaemon(t)
 	text := func(res map[string]any) map[string]any {
 		var out map[string]any

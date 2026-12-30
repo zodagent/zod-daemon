@@ -195,7 +195,6 @@ func serve() error {
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
 	go d.scheduler(d.quit)
-	go d.hubHostRun(d.quit)
 	go d.updateLoop(d.quit)
 	go d.modelLoop(d.quit)
 	d.startConnectors()
