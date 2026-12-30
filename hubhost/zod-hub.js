@@ -6413,7 +6413,7 @@ function createBrowserHub({
           listener: listener?.status?.() || { active: false },
           decision: (() => {
             const d = decisionOf(settingsCache, (k) => secretStore.get(k));
-            return { ready: !!d?.ready, name: d?.model || "" };
+            return { ready: !!d?.ready, name: d?.model || "", off: !!settingsCache.decisionOff };
           })(),
           websockets: [],
           defaults: {},
