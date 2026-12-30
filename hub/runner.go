@@ -152,6 +152,21 @@ func (rn *Runner) start(id, prompt string, ex runExtra) map[string]any {
 	return map[string]any{"ok": true}
 }
 
+// replyState is what one reply builds up as the model talks; the parts of a plan write into the same reply.
+type replyState struct {
+	mu       sync.Mutex
+	text     string
+	started  bool
+	toolRuns []map[string]any
+	thought  string
+	times    []turnTime
+	shots    []string
+	approved map[string]bool
+	pinned   []string
+	planList *PlanList
+	planBook struct{ nodes int }
+}
+
 // run is one run's state: what the reply has built up as the model talks, and what the tools need.
 type run struct {
 	h        *Hub
@@ -163,19 +178,12 @@ type run struct {
 	model    ChatModel
 	decider  *Decider
 	tools    []ToolDef
-	pinned   []string
 	screen   string
 	label    string // a part of a plan says which
 	quiet    bool
 
-	mu       sync.Mutex
-	text     string
-	started  bool
-	toolRuns []map[string]any
-	thought  string
-	times    []turnTime
-	shots    []string
-	approved map[string]bool
+	*replyState // what the reply has built up: shared by the run and the parts of its plan, which are copies of the run with their own messages and label
+
 	messages []Message
 	history  []Step
 	models   map[string]any
@@ -192,7 +200,7 @@ type turnTime struct {
 }
 
 func newRun(h *Hub, ctx context.Context, id string, ex runExtra) *run {
-	r := &run{h: h, ctx: ctx, id: id, mid: rid("a"), ex: ex, approved: map[string]bool{}}
+	r := &run{h: h, ctx: ctx, id: id, mid: rid("a"), ex: ex, replyState: &replyState{approved: map[string]bool{}}}
 	r.zod = r.zodTools()
 	return r
 }
@@ -509,6 +517,9 @@ func (r *run) replyOf() Message {
 	}
 	if r.thought != "" {
 		m["thought"] = r.thought
+	}
+	if r.planList != nil {
+		m["plan"] = r.planList // the checklist of the reply stays with it
 	}
 	return m
 }

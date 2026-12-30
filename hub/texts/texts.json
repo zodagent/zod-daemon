@@ -236,6 +236,50 @@
    "black: night, ink, void, shadow, dark"
   ]
  ],
+ "ui": {
+  "fieldTypes": {
+   "text": "A short answer in words: a name, a title, a place, a sentence.",
+   "longtext": "A long answer: a description, a story, feedback, notes, a message.",
+   "number": "A number: how many, how much, an age, an amount.",
+   "yesno": "A yes or no question.",
+   "choice": "Exactly one pick from a few named options.",
+   "multi": "Any number of picks from a few named options.",
+   "slider": "A number on a scale from a low to a high end.",
+   "rating": "A rating from one to five (stars).",
+   "date": "A day: a date, a deadline, a birthday.",
+   "time": "A time of day."
+  },
+  "sources": {
+   "usage.weekday": "Messages by day of the week.",
+   "usage.chats": "The chats with the most messages.",
+   "usage.daily": "Messages for each of the last 30 days, in order of date.",
+   "usage.hours": "Messages by hour of the day.",
+   "usage.heat": "Every day of the last half year: how busy each one was.",
+   "chats.recent": "The latest chats, newest first, with how many messages each has.",
+   "routines.status": "The routines counted: how many are on, off or failing.",
+   "routines.list": "Each routine: on or off, failing or not, and when it last ran.",
+   "connectors.tools": "The tools each connected app gives.",
+   "connectors.list": "Each connected app: connected or not, and how many tools.",
+   "notifications.levels": "Notifications counted: unread, warnings, failures, waiting for you.",
+   "rows": "Values the assistant collected itself, given with the data (not one of the app’s own)."
+  },
+  "views": {
+   "stats": "A few big numbers side by side.",
+   "bars": "One stripe as wide as each value, with a colour for each (shares of a whole).",
+   "ranked": "Horizontal bars, longest first, each with its name and value (a ranking).",
+   "columns": "Vertical columns side by side (values in order, such as days or hours).",
+   "line": "A line over time or order, with the high point marked (a trend).",
+   "heat": "A calendar heat map, one square for each day, darker when busier.",
+   "table": "A short table: a name and a value on each line, with a status mark.",
+   "list": "A plain list of names."
+  },
+  "kinds": {
+   "form": "Ask the person one or more questions and take their answers.",
+   "data": "Show the person's own data: what is counted and how it is drawn.",
+   "dashboard": "Show several views of the person's own data at once, each with its own source and way of drawing."
+  }
+ },
+ "planChoice": "The request has three or more separate parts that each need their own steps, such as building something from several pieces. Never for a question or a single action.",
  "zodTools": [
   {
    "type": "function",

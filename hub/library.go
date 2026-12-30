@@ -370,5 +370,15 @@ func (l *library) tools(subAgent bool) []ToolDef {
 		out = append(out, ToolDef{Name: "skill_use", Description: "Load one of the skills (a saved set of instructions) before writing: " + clipRunes(strings.Join(desc, "; "), 600),
 			Parameters: map[string]any{"type": "object", "properties": map[string]any{"skill": map[string]any{"type": "string", "enum": enum}}, "required": []any{"skill"}}})
 	}
+	if ags := l.agents(); len(ags) > 0 && !subAgent {
+		var desc []string
+		enum := []any{}
+		for _, a := range ags {
+			desc = append(desc, a.Name+": "+a.Description)
+			enum = append(enum, a.Name)
+		}
+		out = append(out, ToolDef{Name: "agent_run", Description: "Give a task to one of your agents (a role with its own instructions and tools) to work on in the background: " + clipRunes(strings.Join(desc, "; "), 600),
+			Parameters: map[string]any{"type": "object", "properties": map[string]any{"agent": map[string]any{"type": "string", "enum": enum}, "task": map[string]any{"type": "string", "description": "What it should find out or work out."}}, "required": []any{"agent", "task"}}})
+	}
 	return out
 }

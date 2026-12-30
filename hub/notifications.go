@@ -36,6 +36,9 @@ func num(v any) float64 {
 		return float64(t)
 	case int64:
 		return float64(t)
+	case string:
+		f, _ := strconv.ParseFloat(strings.TrimSpace(t), 64)
+		return f
 	}
 	return 0
 }

@@ -86,6 +86,7 @@ type Hub struct {
 	runner   *Runner
 	steps    *Steps
 	lib      *library
+	agents   *agents
 	walls    *wallpapers
 	routines *routines
 	listener *listenerT
@@ -111,6 +112,7 @@ func New(o Options) *Hub {
 	h.runner = newRunner(h)
 	h.steps = newSteps(h)
 	h.lib = &library{h: h}
+	h.agents = &agents{h: h}
 	h.walls = &wallpapers{h: h}
 	h.routines = &routines{h: h}
 	h.listener = newListener(h)
@@ -451,7 +453,7 @@ func (h *Hub) Handle(ctx context.Context, r Request) Reply {
 	case "/api/colors":
 		return jsonReply(h.colors(ctx, r.Search))
 	case "/api/ui":
-		return jsonReply(map[string]any{"ok": false, "error": "components made from words are not in the daemon's hub yet"})
+		return jsonReply(h.ui(ctx, r.Search))
 	case "/api/updater/status":
 		return jsonReply(h.updaterStatus())
 	case "/api/updater/check":
@@ -555,7 +557,7 @@ func (h *Hub) models(ctx context.Context, search string) Reply {
 	q, _ := url.ParseQuery(strings.TrimPrefix(search, "?"))
 	decision := q.Get("for") == "decision"
 	if q.Get("for") == "benchmark" {
-		return jsonReply(map[string]any{"ok": false, "error": "the model benchmark is not in the daemon's hub yet"})
+		return jsonReply(h.benchmark(ctx))
 	}
 	all, err := h.providerModels(ctx, decision)
 	if err != nil {

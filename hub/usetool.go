@@ -287,9 +287,6 @@ func (r *run) toolsFor() []ToolDef {
 	}
 	var own []ToolDef
 	for _, t := range zodToolDefs() {
-		if t.Name == "plan_update" || t.Name == "theme_make" || strings.HasPrefix(t.Name, "agent_") {
-			continue // (plan lists, the colour theme made from words and background agents are not in the Go hub yet)
-		}
 		if truthy(r.settings["subAgent"]) && subBlocked[t.Name] {
 			continue
 		}

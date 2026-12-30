@@ -22,10 +22,10 @@ import (
 
 // thresholds is where each judgment turns into an action. Probabilities move a few hundredths between runs, so none sits on a knife edge; this is the one place to tune them.
 type thresholds struct {
-	Ask, Stuck, Done, Call, Sure, Parallel, Injection, Memory, Unsafe, OffTask, Risk float64
+	Ask, Stuck, Done, Call, Sure, Parallel, Injection, Memory, Unsafe, OffTask, Risk, Plan float64
 }
 
-var defaultThresholds = thresholds{Ask: 0.8, Stuck: 0.7, Done: 0.5, Call: 0.35, Sure: 0.6, Parallel: 0.3, Injection: 0.6, Memory: 0.6, Unsafe: 0.1, OffTask: 0.3, Risk: 0.5}
+var defaultThresholds = thresholds{Ask: 0.8, Stuck: 0.7, Done: 0.5, Call: 0.35, Sure: 0.6, Parallel: 0.3, Injection: 0.6, Memory: 0.6, Unsafe: 0.1, OffTask: 0.3, Risk: 0.5, Plan: 0.6}
 
 func (t thresholds) with(over map[string]any) thresholds {
 	set := func(p *float64, k string) {
@@ -44,6 +44,7 @@ func (t thresholds) with(over map[string]any) thresholds {
 	set(&t.Unsafe, "unsafe")
 	set(&t.OffTask, "offTask")
 	set(&t.Risk, "risk")
+	set(&t.Plan, "plan")
 	return t
 }
 
@@ -69,6 +70,8 @@ type DState struct {
 	Rerouted     bool
 	Screen       string
 	Pinned       []string
+	CanPlan      bool
+	Checklist    string
 }
 
 // Decision is one cycle's outcome. Op is call, answer, ask or defer (not sure: the chat model, which has the tools, is consulted).
@@ -269,7 +272,7 @@ func scoreText(a map[string]answer) string {
 
 // ── the questions of one cycle ──────────────────────────────────────────────────────────────────────────────────────────
 
-type qflags struct{ Did, Memory, Injection, Screen bool }
+type qflags struct{ Did, Memory, Injection, Screen, Plan bool }
 
 func (d *Decider) questions(offered []ToolDef, f qflags) map[string]any {
 	t := theTexts()
@@ -301,6 +304,9 @@ func (d *Decider) questions(offered []ToolDef, f qflags) map[string]any {
 			}
 			if f.Screen {
 				crit["ask"] = t.AskWithScreen
+			}
+			if f.Plan {
+				crit["plan"] = t.PlanChoice
 			}
 			q = map[string]any{"type": q["type"], "instructions": q["instructions"], "criteria": crit}
 		}
@@ -413,8 +419,11 @@ func (d *Decider) Decide(ctx context.Context, st DState, tools []ToolDef, readsO
 	if st.Screen != "" {
 		state["screen"] = clip(st.Screen, 1500)
 	}
+	if st.Checklist != "" {
+		state["plan"] = clip(st.Checklist, 700) // the steps the agent set itself: it follows them
+	}
 	sb, _ := json.Marshal(state)
-	ans, err := d.post(ctx, map[string]any{"model": d.Model, "state": string(sb), "questions": d.questions(offered, qflags{Did: st.Did, Memory: !st.Did && !st.Recalled, Injection: st.Last != nil && st.Last.Outside, Screen: st.Screen != ""})})
+	ans, err := d.post(ctx, map[string]any{"model": d.Model, "state": string(sb), "questions": d.questions(offered, qflags{Did: st.Did, Memory: !st.Did && !st.Recalled, Injection: st.Last != nil && st.Last.Outside, Screen: st.Screen != "", Plan: st.CanPlan})})
 	if err != nil {
 		return nil, err
 	}
@@ -471,6 +480,12 @@ func (d *Decider) choose(ctx context.Context, ans map[string]answer, st DState, 
 			dec.Also = d.alongside(a, readsOnly)
 		}
 		return dec
+	}
+	if a.Choice == "plan" {
+		if p >= d.Th.Plan {
+			return &Decision{Op: "plan", Why: "plan " + pct(p)}
+		}
+		return unsure("unsure about splitting the job")
 	}
 	if !st.Did && p < d.Th.Sure && len(offered) > 0 {
 		return unsure("unsure whether to answer (" + a.Choice + ")")

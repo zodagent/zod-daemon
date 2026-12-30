@@ -829,3 +829,16 @@ func checkSetting(key string, def map[string]any, v any) (any, string) {
 	}
 	return nil, key + " is short text"
 }
+
+// themeMake asks the window to make a colour theme from a few words and switch it on (the window asks /api/colors, which the decision model answers).
+func (h *Hub) themeMake(r *run, a map[string]any) (bool, string) {
+	q := clipRunes(strings.TrimSpace(str(a["phrase"])), 120)
+	if q == "" {
+		return false, "say the look in a few words"
+	}
+	if h.Windows() == 0 {
+		return false, "themes are made in the window, and no window is open"
+	}
+	h.Emit(r.id, map[string]any{"kind": "ui_command", "runId": r.id, "action": "make_theme", "params": map[string]any{"phrase": q}})
+	return true, "asked the window to make a \"" + q + "\" theme (it needs the decision model; the window says if it could not)"
+}

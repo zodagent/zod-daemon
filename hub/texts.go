@@ -24,9 +24,16 @@ type textSet struct {
 	AskWithScreen  string                    `json:"askWithScreen"`
 	Gate           map[string]any            `json:"gate"`
 	Colours        [][]string                `json:"colours"`
-	ZodTools       []map[string]any          `json:"zodTools"`
-	RoutineTools   []map[string]any          `json:"routineTools"`
-	SettingKeys    map[string]map[string]any `json:"settingKeys"`
+	UI             struct {
+		FieldTypes map[string]string `json:"fieldTypes"`
+		Sources    map[string]string `json:"sources"`
+		Views      map[string]string `json:"views"`
+		Kinds      map[string]string `json:"kinds"`
+	} `json:"ui"`
+	PlanChoice   string                    `json:"planChoice"`
+	ZodTools     []map[string]any          `json:"zodTools"`
+	RoutineTools []map[string]any          `json:"routineTools"`
+	SettingKeys  map[string]map[string]any `json:"settingKeys"`
 }
 
 var (

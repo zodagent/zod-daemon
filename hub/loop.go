@@ -337,11 +337,13 @@ type loopState struct {
 	consults, reroutes int
 	reroutedAt         int
 	mode, objective    string
+	planned            bool
 	messages           []Message
 }
 
 // decided runs the loop; the value is the words it ended with (a part's report), and the error ends the run.
 func (r *run) decided(messages []Message, tools []ToolDef, depth int, b *budget) (string, error) {
+	r.messages = messages // (a part of a plan reads its own small context)
 	ls := &loopState{b: b, tools: tools, messages: messages, objective: r.objective(), reroutedAt: -1}
 	ls.history = r.journalOf() // what earlier turns of this chat already did
 	ls.before = len(ls.history)
@@ -361,7 +363,9 @@ func (r *run) decided(messages []Message, tools []ToolDef, depth int, b *budget)
 		}
 		r.compact(false) // results pile up: what no longer fits is summarised before the next decision
 		st := DState{Objective: ls.objective, Conversation: ls.conversation, History: ls.history, Last: ls.last, Did: len(ls.history) > ls.before, Mode: ls.mode, Recalled: ls.recalled,
-			Rerouted: len(ls.history) == ls.reroutedAt, Screen: r.screen, Pinned: r.pinned}
+			Rerouted: len(ls.history) == ls.reroutedAt, Screen: r.screen, Pinned: r.pinned,
+			CanPlan:   !ls.planned && depth < planDepth && r.planBook.nodes+2 <= planNodes && len([]rune(ls.objective)) >= planMinChars,
+			Checklist: r.planList.note()}
 		choices := decisionChoices(tools, ls.history[ls.before:])
 		first := r.decideStep(st, choices)
 		if first == nil {
@@ -372,7 +376,7 @@ func (r *run) decided(messages []Message, tools []ToolDef, depth int, b *budget)
 			return "", r.plain(emergency, b, step)
 		}
 		d := r.lookAgain(st, choices, first)
-		end, val, err := r.dispatch(ls, d, step)
+		end, val, err := r.dispatch(ls, d, step, depth)
 		if err != nil || end {
 			return val, err
 		}
@@ -489,6 +493,8 @@ func (r *run) showChoice(d *Decision) {
 		text = "Chose " + d.Name
 	case "ask":
 		text = "Chose to ask you"
+	case "plan":
+		text = "Chose to split the job into parts"
 	}
 	if d.Why != "" {
 		text += ": " + d.Why
@@ -502,13 +508,19 @@ func (r *run) showChoice(d *Decision) {
 }
 
 // dispatch is what the decision leads to. It reports whether the loop is over, and the words if so.
-func (r *run) dispatch(ls *loopState, d *Decision, step int) (bool, string, error) {
+func (r *run) dispatch(ls *loopState, d *Decision, step, depth int) (bool, string, error) {
 	if d.Stuck && ls.reroutes < maxReroutes { // going in circles: take another route before ending
 		ls.reroutes++
 		ls.history = append(ls.history, Step{Gist: rerouteNote})
 		ls.reroutedAt = len(ls.history)
 		r.decision(fmt.Sprintf("Going in circles (%s): taking a route not tried yet, %d of %d", d.Why, ls.reroutes, maxReroutes), false, d.MS, "")
 		return false, "", nil
+	}
+	if d.Op == "plan" { // a plan is tried once per run: the parts run, and the decision model then decides what is next
+		ls.planned = true
+		r.showChoice(d)
+		r.splitAndRun(ls, depth)
+		return false, "", r.ctxErr()
 	}
 	if d.Op == "answer" && !r.quiet && len(ls.history) > ls.before && ls.consults < maxConsults {
 		if left := notYetUsed(ls.objective, ls.history[ls.before:]); len(left) > 0 { // not finished: one more step, chosen by the chat model
