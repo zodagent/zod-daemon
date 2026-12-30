@@ -14,9 +14,9 @@ import (
 // Version is set at build time: -ldflags "-X main.Version=0.1.0".
 var Version = "0.1.0-dev"
 
-// APILevel is the version of the control API the Zod app talks to. It goes up when the app may rely on something new: 3 added the password endpoint (POST /api/daemon/password) and `password` in the hello answer; 2 added the session records (/api/daemon/sessions), the savings
+// APILevel is the version of the control API the Zod app talks to. It goes up when the app may rely on something new: 4 added the hub (GET /api/daemon/hubhost, the app talks to the agent the daemon runs, zod_start / zod_next / zod_listen); 3 added the password endpoint (POST /api/daemon/password) and `password` in the hello answer; 2 added the session records (/api/daemon/sessions), the savings
 // counters (/api/daemon/savings), and the operating system and processor in the status. The app compares it with what it needs and says "update the daemon" when it is behind.
-const APILevel = 3
+const APILevel = 4
 
 // dataDir holds the daemon's own files: admin token, state, log, config.
 // ZOD_DAEMON_DIR overrides it (tests and throwaway runs use that).
