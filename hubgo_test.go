@@ -3,8 +3,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The Go hub behind the daemon's own store: a chat file written through the hub's route is on the daemon's disk, and the model key stays out of it.
@@ -33,4 +39,44 @@ func TestGoHubOnDaemonStore(t *testing.T) {
 	if len(j.Chats) != 1 || j.Chats[0].ID != "c1" {
 		t.Fatalf("chats: %s", rep.JSON)
 	}
+}
+
+// A chat run through the Go hub uses the daemon's own tools in process (no token, no HTTP), shows each call as a step and saves the chat on the daemon's disk.
+func TestGoHubRunUsesDaemonTools(t *testing.T) {
+	t.Setenv("ZOD_HUB_ENGINE", "go")
+	d, _ := testDaemon(t)
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "hello.txt"), []byte("hi"), 0o600)
+	n := 0
+	prov := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("content-type", "text/event-stream")
+		n++
+		if n == 1 {
+			args, _ := json.Marshal(map[string]any{"path": dir})
+			c, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "c0", "function": map[string]any{"name": "fs_list", "arguments": string(args)}}}}}}})
+			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", c)
+			return
+		}
+		fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"It holds hello.txt."}}]}`+"\n\ndata: [DONE]\n\n")
+	}))
+	defer prov.Close()
+	ctx := context.Background()
+	owner := map[string]any{"caller": map[string]any{"kind": "owner"}}
+	set, _ := json.Marshal(map[string]any{"settings": map[string]any{"llmBaseUrl": prov.URL, "llmModel": "m", "yolo": true}})
+	d.hubCall(ctx, map[string]any{"caller": owner["caller"], "method": "POST", "path": "/api/state", "body": string(set)})
+	rep, _ := d.hubCall(ctx, map[string]any{"caller": owner["caller"], "method": "POST", "path": "/api/chat", "body": `{"runId":"r1","prompt":"list the folder"}`})
+	if rep.Status != 200 {
+		t.Fatal(rep)
+	}
+	for i := 0; i < 200; i++ {
+		if txt, _, err := d.hub.get("chats/r1.md"); err == nil && strings.Contains(txt, "hello.txt.") {
+			if !strings.Contains(txt, "tool fs_list") {
+				t.Fatalf("the step is not in the chat file:\n%s", txt)
+			}
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	txt, _, _ := d.hub.get("chats/r1.md")
+	t.Fatalf("the run did not finish:\n%s", txt)
 }

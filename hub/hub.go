@@ -55,14 +55,17 @@ type SessionSource interface {
 
 // Options is everything the hub needs from its host.
 type Options struct {
-	Files    Store
-	Secrets  Secrets
-	Fetch    func(req *http.Request) (*http.Response, error) // the network (the model provider, the site); http.DefaultClient.Do when nil
-	Version  string
-	Build    string
-	Origin   string
-	Notify   func(title, body string) // a desktop notification, best effort
-	Sessions SessionSource
+	Files        Store
+	Secrets      Secrets
+	Fetch        func(req *http.Request) (*http.Response, error) // the network (the model provider, the site); http.DefaultClient.Do when nil
+	Version      string
+	Build        string
+	Origin       string
+	Notify       func(title, body string) // a desktop notification, best effort
+	Sessions     SessionSource
+	Link         Link          // the daemon's tools, in process
+	ApprovalWait time.Duration // how long a question waits for the person (two minutes when 0)
+	RetryWait    time.Duration // the first wait for a busy provider (1.5 s when 0)
 }
 
 // Hub answers the app's routes and runs its chats.
@@ -77,6 +80,9 @@ type Hub struct {
 	notes    *notes
 	chats    *chats
 	site     string
+	runner   *Runner
+	model    httpModel
+	madeChat string
 }
 
 // New makes a hub and reads its settings.
@@ -88,6 +94,14 @@ func New(o Options) *Hub {
 	h.notes = &notes{files: o.Files, emit: h.Emit, settings: h.Settings, raise: o.Notify}
 	h.chats = &chats{files: o.Files, emit: h.Emit}
 	h.chats.complete = h.complete
+	h.chats.stop = func(id string) {
+		h.runner.Stop(id)
+		for i := 0; i < 30 && h.runner.isRunning(id); i++ {
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	h.runner = newRunner(h)
+	h.initModel()
 	h.Refresh()
 	return h
 }
@@ -249,7 +263,7 @@ func (h *Hub) unified() Reply {
 	}
 	return jsonReply(map[string]any{
 		"ok": true, "origin": h.o.Origin, "version": h.o.Version, "boot": "browser",
-		"app": map[string]any{"base": h.o.Origin + "/api", "namespaces": []string{"bootstrap", "state", "chat", "stop", "running", "confirm", "version", "unified"}, "pages": []any{}},
+		"app":      map[string]any{"base": h.o.Origin + "/api", "namespaces": []string{"bootstrap", "state", "chat", "stop", "running", "confirm", "version", "unified"}, "pages": []any{}},
 		"model":    h.linked(),
 		"listener": map[string]any{"active": false},
 		"look": map[string]any{
@@ -370,6 +384,35 @@ func (h *Hub) Handle(ctx context.Context, r Request) Reply {
 		return jsonReply(map[string]any{"ok": true, "routines": []any{}, "safe": false, "ui": map[string]any{}})
 	case "/api/notifications/op":
 		return jsonReply(h.notes.op(body))
+	case "/api/running":
+		return jsonReply(map[string]any{"ok": true, "runIds": h.runner.Running()})
+	case "/api/chat":
+		if method != "POST" {
+			return jsonReply(map[string]any{"ok": false, "error": "not found"}, 404)
+		}
+		h.Refresh()
+		runID, prompt := str(body["runId"]), body["prompt"]
+		if _, isStr := prompt.(string); runID == "" || !isStr {
+			return jsonReply(map[string]any{"ok": false, "error": "a chat and words are needed"}, 400)
+		}
+		// a caller and its writer are given by the step API only, never by a request body
+		ex := runExtra{model: str(body["model"]), ui: str(body["ui"])}
+		if _, ok := body["folder"]; ok {
+			ex.folder, ex.hasFolder = str(body["folder"]), true
+		}
+		if r.Caller.Kind == "mcp" {
+			c := r.Caller
+			ex.caller = &c
+		}
+		return jsonReply(h.runner.start(runID, prompt.(string), ex))
+	case "/api/stop":
+		return jsonReply(map[string]any{"ok": true, "stopped": h.runner.Stop(str(body["runId"]))})
+	case "/api/confirm":
+		return jsonReply(map[string]any{"ok": h.runner.Answer(str(body["id"]), truthy(body["ok"]))})
+	case "/api/compact":
+		return jsonReply(h.chats.compact(ctx, str(body["runId"]), 4))
+	case "/api/models":
+		return h.models(ctx, r.Search)
 	case "/api/workspace":
 		return jsonReply(map[string]any{"ok": true, "folder": "", "name": ""})
 	case "/api/schedules":
@@ -443,4 +486,19 @@ func (h *Hub) filesAPI(method, pathname, body string) Reply {
 		return jsonReply(map[string]any{"ok": true})
 	}
 	return jsonReply(map[string]any{"ok": false, "error": "not found"}, 404)
+}
+
+// models is GET /api/models: the models of the linked provider; ?for=decision lists the decision model's own address.
+func (h *Hub) models(ctx context.Context, search string) Reply {
+	h.Refresh()
+	q, _ := url.ParseQuery(strings.TrimPrefix(search, "?"))
+	decision := q.Get("for") == "decision"
+	all, err := h.providerModels(ctx, decision)
+	if err != nil {
+		return jsonReply(map[string]any{"ok": false, "error": err.Error(), "models": []string{}})
+	}
+	if all == nil {
+		all = []string{}
+	}
+	return jsonReply(map[string]any{"ok": true, "models": all})
 }

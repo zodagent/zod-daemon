@@ -1,0 +1,755 @@
+package hub
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+)
+
+// The decision harness: the loop in which the decision model chooses each step and the chat model only writes words (and the arguments the decision model cannot read off the request).
+// Each cycle is one decision; what it leads to is one of four things, each its own small function: call a tool, consult the chat model for one step (the decision model is not sure),
+// ask the person, or answer. Without a usable decision model the plain loop runs, in which the chat model calls the tools itself; every call in both passes the same gate.
+
+const (
+	maxConsults = 3 // after this many unsure steps in a run, the turn ends with an account of what was done
+	sameLimit   = 4 // the same step this many times in a row ends the loop with an account
+	maxReroutes = 2
+	emergency   = "emergency fallback: the decision model is not answering"
+	rerouteNote = "Going in circles: the next step must be a route not tried yet (another tool of the family, the page of the item itself, or the screen with computer_screenshot and computer_click). Do not repeat a step that has failed or returned the same."
+)
+
+func secs(ms int64) string {
+	if ms < 1000 {
+		return fmt.Sprintf("%d ms", ms)
+	}
+	if ms < 10000 {
+		return fmt.Sprintf("%.1f s", float64(ms)/1000)
+	}
+	return fmt.Sprintf("%d s", (ms+500)/1000)
+}
+
+// decision shows what the decision model did as a row in the reply (the "Decided: …" line the chat already draws).
+func (r *run) decision(text0 string, ok bool, ms int64, verb string) {
+	text := text0
+	if r.label != "" {
+		text = "[" + r.label + "] " + text0
+	}
+	id := rid("d")
+	r.mu.Lock()
+	at := len(r.text)
+	r.mu.Unlock()
+	args := map[string]any{"decision": text}
+	if verb != "" {
+		args["verb"] = verb
+	}
+	if r.models != nil {
+		args["models"] = r.models
+	}
+	r.start()
+	r.emit(map[string]any{"kind": "tool_start", "mid": r.mid, "run": map[string]any{"id": id, "name": "decision", "status": "running", "doing": text, "args": args, "startedAt": time.Now().UnixMilli(), "at": at}})
+	status := "error"
+	if ok {
+		status = "success"
+	}
+	patch := map[string]any{"status": status, "result": clipRunes(text, 400), "durationMs": ms}
+	r.emit(map[string]any{"kind": "tool_end", "mid": r.mid, "rid": id, "patch": patch})
+	r.mu.Lock()
+	r.toolRuns = append(r.toolRuns, map[string]any{"id": id, "name": "decision", "status": status, "args": args, "result": patch["result"], "at": at})
+	r.mu.Unlock()
+}
+
+func (r *run) noteTime(kind string, ms int64) {
+	r.mu.Lock()
+	r.times = append(r.times, turnTime{kind, ms})
+	r.mu.Unlock()
+}
+
+// turn is one request to the chat model, timed: the row says first word and whole answer.
+func (r *run) turn(rq TurnReq, sink Sink) (Turn, error) {
+	rq.Note = func(text, verb string, ok bool) { r.decision(text, ok, 0, verb) }
+	r.mu.Lock()
+	at := len(r.text)
+	r.mu.Unlock()
+	t, err := r.model.Turn(r.ctx, rq, sink)
+	if err != nil {
+		return t, err
+	}
+	r.noteTime("model", t.TotalMS)
+	if r.model.Label() == "" && t.TotalMS > 0 {
+		r.decisionAt(fmt.Sprintf("%s: first word after %s, whole answer in %s", orDefault(rq.Label, "The chat model"), secs(t.FirstMS), secs(t.TotalMS)), true, t.TotalMS, "Timed", at)
+	}
+	return t, nil
+}
+
+func (r *run) decisionAt(text string, ok bool, ms int64, verb string, at int) {
+	r.decision(text, ok, ms, verb)
+	r.mu.Lock()
+	if n := len(r.toolRuns); n > 0 {
+		r.toolRuns[n-1]["at"] = at
+	}
+	r.mu.Unlock()
+}
+
+// printer sends the chat model's words into the reply (not for a quiet part), cleaned of tool-call tags.
+type printer struct {
+	r     *run
+	clean cleaner
+	first bool
+	said  strings.Builder
+}
+
+func (r *run) printer() *printer { return &printer{r: r, first: true} }
+
+func (p *printer) show(t string) {
+	if t == "" {
+		return
+	}
+	p.said.WriteString(t)
+	if p.r.quiet {
+		return
+	}
+	out := t
+	p.r.mu.Lock()
+	sep := p.first && p.r.text != "" && !strings.HasSuffix(p.r.text, " ") && !strings.HasSuffix(p.r.text, "\n")
+	p.r.mu.Unlock()
+	if sep {
+		out = "\n\n" + t
+	}
+	p.first = false
+	p.r.token(out)
+}
+
+func (p *printer) sink(silent bool) Sink {
+	return Sink{
+		Text: func(t string) {
+			if !silent {
+				p.show(p.clean.push(t))
+			}
+		},
+		Think: func(t string) {
+			if !p.r.quiet && !silent {
+				p.r.think(t)
+			}
+		},
+	}
+}
+
+// speak: the chat model writes words; the reply streams into the bubble (brief says what the decision model wants said).
+func (r *run) speak(messages []Message, brief string) (string, error) {
+	ask := messages
+	if brief != "" {
+		ask = append(append([]Message(nil), messages...), Message{"role": "system", "content": brief})
+	}
+	label := "Writing the reply"
+	if r.quiet {
+		label = "Writing a sub-task result"
+	}
+	p := r.printer()
+	if _, err := r.turn(TurnReq{Messages: flatten(ask), Label: label}, p.sink(false)); err != nil {
+		return "", err
+	}
+	p.show(p.clean.flush())
+	if strings.TrimSpace(p.said.String()) == "" && p.clean.cut {
+		p.show("I could not put that into words: please ask again.")
+	}
+	return p.said.String(), nil
+}
+
+// askChat is one request to the chat model for tool calls: its words are shown in the reply unless silent.
+func (r *run) askChat(messages []Message, offer []ToolDef, force, label string, silent bool) ([]ToolCall, string, error) {
+	p := r.printer()
+	t, err := r.turn(TurnReq{Messages: messages, Tools: offer, Force: force, Label: label}, p.sink(silent))
+	if err != nil {
+		return nil, "", err
+	}
+	if !silent {
+		p.show(p.clean.flush())
+	}
+	return t.Calls, p.said.String(), nil
+}
+
+// flatten is the chat as plain text, so a provider that rejects tool calls without a tool list still takes it when words are asked for.
+func flatten(messages []Message) []Message {
+	out := make([]Message, len(messages))
+	for i, m := range messages {
+		switch {
+		case m["role"] == "tool":
+			out[i] = Message{"role": "user", "content": "[a tool returned]\n" + str(m["content"])}
+		case m["tool_calls"] != nil:
+			var calls []string
+			for _, c := range asList(m["tool_calls"]) {
+				f := asMap(asMap(c)["function"])
+				calls = append(calls, str(f["name"])+" "+clipRunes(str(f["arguments"]), 200))
+			}
+			out[i] = Message{"role": "assistant", "content": strings.TrimSpace(str(m["content"]) + "[called " + strings.Join(calls, "; ") + "]")}
+		default:
+			out[i] = m
+		}
+	}
+	return out
+}
+
+// ── the budget: how long one run may go on ────────────────────────────────────────────────────────────────────────────────
+
+type budget struct {
+	began                      time.Time
+	seconds, calls, stepsLimit int
+}
+
+func budgetOf(s map[string]any) *budget {
+	within := func(v any, lo, hi, def int) int {
+		if f, ok := v.(float64); ok && int(f) >= lo && int(f) <= hi {
+			return int(f)
+		}
+		return def
+	}
+	return &budget{began: time.Now(), seconds: within(s["runSeconds"], 20, 3600, 300), calls: within(s["runModelCalls"], 4, 1000, 80), stepsLimit: within(s["runSteps"], 1, 200, 40)}
+}
+
+// over is "" while there is budget left, else what ran out.
+func (b *budget) over(r *run, step int) string {
+	if step >= b.stepsLimit {
+		return fmt.Sprintf("%d steps", b.stepsLimit)
+	}
+	if time.Since(b.began) >= time.Duration(b.seconds)*time.Second {
+		return fmt.Sprintf("%d seconds", b.seconds)
+	}
+	r.mu.Lock()
+	n := len(r.times)
+	r.mu.Unlock()
+	if n >= b.calls {
+		return fmt.Sprintf("%d model calls", b.calls)
+	}
+	return ""
+}
+
+// ── the loops ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+func (r *run) converse() error {
+	if r.decider != nil {
+		r.models = map[string]any{"chat": r.chatName(), "decision": r.decider.Model}
+		_, err := r.decided(r.messages, r.tools, 0, budgetOf(r.settings))
+		return err
+	}
+	return r.plain(noDecider, budgetOf(r.settings), 0)
+}
+
+func (r *run) chatName() string {
+	if r.model != nil && r.model.Label() != "" {
+		return r.model.Label()
+	}
+	return r.provider.Model
+}
+
+func (r *run) objective() string {
+	for i := len(r.messages) - 1; i >= 0; i-- {
+		if r.messages[i]["role"] == "user" {
+			return str(r.messages[i]["content"])
+		}
+	}
+	return ""
+}
+
+// plain is the loop without a decision model: ask, stream the answer, run the tools it asks for, and go round again until it answers in words (at most maxPlainStep times).
+func (r *run) plain(why string, b *budget, from int) error {
+	for n := 0; n < maxPlainStep; n++ {
+		step := from + n
+		if over := b.over(r, step); over != "" {
+			r.stopped("the limit of " + over)
+			return nil
+		}
+		if r.aborted() {
+			return r.ctx.Err()
+		}
+		p := r.printer()
+		later := n > 0
+		first := true
+		sink := p.sink(false)
+		inner := sink.Text
+		sink.Text = func(t string) {
+			if first && later {
+				r.mu.Lock()
+				sep := r.text != "" && !strings.HasSuffix(r.text, " ") && !strings.HasSuffix(r.text, "\n")
+				r.mu.Unlock()
+				if sep {
+					t = "\n\n" + t
+				}
+			}
+			first = false
+			inner(t)
+		}
+		t, err := r.turn(TurnReq{Messages: r.messages, Tools: r.tools, Label: "The chat model"}, sink)
+		if err != nil {
+			return err
+		}
+		p.show(p.clean.flush())
+		if len(t.Calls) == 0 {
+			return nil
+		}
+		calls := make([]ToolCall, len(t.Calls))
+		var names []string
+		for i, c := range t.Calls {
+			calls[i] = c
+			if c.ID == "" {
+				calls[i].ID = fmt.Sprintf("call_%d_%d", step, i)
+			}
+			names = append(names, c.Name)
+		}
+		r.decision(fmt.Sprintf("Chose %s (%s)", strings.Join(names, ", "), why), true, 0, "")
+		tc := []any{}
+		for _, c := range calls {
+			tc = append(tc, map[string]any{"id": c.ID, "type": "function", "function": map[string]any{"name": c.Name, "arguments": orDefault(c.Args, "{}")}})
+		}
+		var content any
+		if t.Text != "" {
+			content = t.Text
+		}
+		r.messages = append(r.messages, Message{"role": "assistant", "content": content, "tool_calls": tc})
+		for _, c := range calls {
+			r.messages = append(r.messages, Message{"role": "tool", "tool_call_id": c.ID, "content": r.useTool(c)})
+			if r.aborted() {
+				return r.ctx.Err()
+			}
+		}
+		if n == maxPlainStep-1 {
+			r.stopped("several steps")
+		}
+	}
+	return nil
+}
+
+func (r *run) stopped(what string) {
+	r.token("\n\n(I stopped at " + what + ". Tell me to go on if you want me to continue.)")
+}
+
+// loopState is what one decided loop keeps between cycles.
+type loopState struct {
+	b                  *budget
+	tools              []ToolDef
+	history            []Step
+	before             int
+	conversation       []Talk
+	last               *Last
+	outputs            []string
+	recalled           bool
+	consults, reroutes int
+	reroutedAt         int
+	mode, objective    string
+	messages           []Message
+}
+
+// decided runs the loop; the value is the words it ended with (a part's report), and the error ends the run.
+func (r *run) decided(messages []Message, tools []ToolDef, depth int, b *budget) (string, error) {
+	ls := &loopState{b: b, tools: tools, messages: messages, objective: r.objective(), reroutedAt: -1}
+	ls.history = r.journalOf() // what earlier turns of this chat already did
+	ls.before = len(ls.history)
+	ls.conversation = conversationOf(messages)
+	ls.mode = "ask first"
+	if truthy(r.settings["yolo"]) {
+		ls.mode = "auto: runs without asking"
+	}
+	r.gateObjective, r.gateHistory = ls.objective, &ls.history
+	for step := 0; ; step++ {
+		if r.aborted() {
+			return "", r.ctx.Err()
+		}
+		if over := b.over(r, step); over != "" {
+			r.decision("Stopped at the limit of "+over+`: say "go on" to continue`, false, 0, "")
+			return r.speak(messages, withEvidence(fmt.Sprintf("You stopped at the limit of %s. Say what was done and what is left, and that the person can tell you to go on.", over), ls.history[ls.before:]))
+		}
+		r.compact(false) // results pile up: what no longer fits is summarised before the next decision
+		st := DState{Objective: ls.objective, Conversation: ls.conversation, History: ls.history, Last: ls.last, Did: len(ls.history) > ls.before, Mode: ls.mode, Recalled: ls.recalled,
+			Rerouted: len(ls.history) == ls.reroutedAt, Screen: r.screen, Pinned: r.pinned}
+		choices := decisionChoices(tools, ls.history[ls.before:])
+		first := r.decideStep(st, choices)
+		if first == nil {
+			if r.quiet {
+				return "", nil
+			}
+			r.decision(emergency, false, 0, "Emergency")
+			return "", r.plain(emergency, b, step)
+		}
+		d := r.lookAgain(st, choices, first)
+		end, val, err := r.dispatch(ls, d, step)
+		if err != nil || end {
+			return val, err
+		}
+	}
+}
+
+// decisionChoices are the tools the decision model chooses among: not the checklist (the chat model's own aid), and one tool search a run (asked again and again, it never got to a tool).
+func decisionChoices(tools []ToolDef, mine []Step) []ToolDef {
+	searched := false
+	for _, h := range mine {
+		if strings.HasPrefix(h.Gist, "tools_search") {
+			searched = true
+		}
+	}
+	var out []ToolDef
+	for _, t := range tools {
+		if t.Name == "plan_update" || (searched && t.Name == "tools_search") {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+func conversationOf(messages []Message) []Talk {
+	var talk []Talk
+	for _, m := range messages {
+		if s, ok := m["content"].(string); ok && strings.TrimSpace(s) != "" && (m["role"] == "user" || m["role"] == "assistant") {
+			talk = append(talk, Talk{str(m["role"]), s})
+		}
+	}
+	if len(talk) > 0 {
+		talk = talk[:len(talk)-1]
+	}
+	return talk
+}
+
+func withEvidence(brief string, steps []Step) string {
+	if len(steps) == 0 {
+		return brief
+	}
+	var l []string
+	for _, s := range steps {
+		l = append(l, "- "+s.Gist)
+	}
+	return brief + "\nWhat the steps returned (use it, do not invent more, and do not quote tool names):\n" + strings.Join(l, "\n")
+}
+
+// readsOnly: whether a tool only looks and needs no arguments, so it may run beside another.
+func (r *run) readsOnly(tools []ToolDef) func(string) bool {
+	return func(name string) bool {
+		for _, t := range tools {
+			if t.Name == name {
+				return riskOf(name, nil) == "safe" && len(asList(t.Parameters["required"])) == 0
+			}
+		}
+		return false
+	}
+}
+
+// decideStep is the decision model's choice for this cycle; nil when it gave none (twice). One more try before the emergency path: a passing failure should not cost it the loop.
+func (r *run) decideStep(st DState, tools []ToolDef) *Decision {
+	var d *Decision
+	t0 := time.Now()
+	for attempt := 0; attempt < 2 && d == nil; attempt++ {
+		var err error
+		d, err = r.decider.Decide(r.ctx, st, tools, r.readsOnly(tools))
+		r.noteTime("decision", time.Since(t0).Milliseconds())
+		if err != nil && r.aborted() {
+			return nil
+		}
+	}
+	if d == nil {
+		return nil
+	}
+	d.MS = time.Since(t0).Milliseconds()
+	if sameRun(st.History) >= sameLimit && d.Op == "call" { // the same step succeeded again and again: plain code, not a model
+		return &Decision{Op: "answer", Why: "the same step four times", Brief: "The same step succeeded several times. Say what it returned and what is left."}
+	}
+	return d
+}
+
+// sameRun is how many times in a row the last step's gist repeats at the end of the history.
+func sameRun(h []Step) int {
+	n := 0
+	for i := len(h) - 1; i >= 0 && h[i].Gist == h[len(h)-1].Gist; i-- {
+		n++
+	}
+	return n
+}
+
+// lookAgain: an unsure decision gets one more look from the decision model, with only its own best candidates on offer (a choice among three is easier than among twenty-four).
+func (r *run) lookAgain(st DState, tools []ToolDef, d *Decision) *Decision {
+	if d.Op != "defer" || len(d.Candidates) < 2 {
+		return d
+	}
+	r.decision(fmt.Sprintf("Not sure (%s): looking again at %s", d.Why, strings.Join(d.Candidates, ", ")), true, d.MS, "")
+	var some []ToolDef
+	for _, t := range tools {
+		if contains(d.Candidates, t.Name) {
+			some = append(some, t)
+		}
+	}
+	if again := r.decideStep(st, some); again != nil && again.Op != "defer" {
+		return again
+	}
+	return d
+}
+
+func (r *run) showChoice(d *Decision) {
+	text := "Chose to answer"
+	switch d.Op {
+	case "call":
+		text = "Chose " + d.Name
+	case "ask":
+		text = "Chose to ask you"
+	}
+	if d.Why != "" {
+		text += ": " + d.Why
+	}
+	parts := []string{text}
+	if d.Scores != "" {
+		parts = append(parts, d.Scores)
+	}
+	parts = append(parts, secs(d.MS))
+	r.decision(strings.Join(parts, " · "), true, d.MS, "")
+}
+
+// dispatch is what the decision leads to. It reports whether the loop is over, and the words if so.
+func (r *run) dispatch(ls *loopState, d *Decision, step int) (bool, string, error) {
+	if d.Stuck && ls.reroutes < maxReroutes { // going in circles: take another route before ending
+		ls.reroutes++
+		ls.history = append(ls.history, Step{Gist: rerouteNote})
+		ls.reroutedAt = len(ls.history)
+		r.decision(fmt.Sprintf("Going in circles (%s): taking a route not tried yet, %d of %d", d.Why, ls.reroutes, maxReroutes), false, d.MS, "")
+		return false, "", nil
+	}
+	if d.Op == "answer" && !r.quiet && len(ls.history) > ls.before && ls.consults < maxConsults {
+		if left := notYetUsed(ls.objective, ls.history[ls.before:]); len(left) > 0 { // not finished: one more step, chosen by the chat model
+			return r.consult(ls, &Decision{Op: "defer", Why: "the request also names " + strings.Join(left, ", ") + ", which no step has used"})
+		}
+	}
+	if d.Op == "defer" && ls.consults < maxConsults {
+		return r.consult(ls, d)
+	}
+	if d.Op != "call" {
+		r.showChoice(d)
+		brief := d.Brief
+		if brief == "" && len(ls.history) > ls.before {
+			brief = "Answer the person now: what was done, and what is left if anything."
+		}
+		if r.quiet && d.Op == "answer" && len(ls.outputs) > 0 && len(strings.Join(ls.outputs, "\n")) <= 500 {
+			return true, strings.Join(ls.outputs, "\n"), nil
+		}
+		text, err := r.speak(ls.messages, withEvidence(brief, ls.history[ls.before:]))
+		return true, text, err
+	}
+	r.showChoice(d)
+	calls, say := r.callsOf(ls, d, step)
+	if say != "" {
+		text, err := r.speak(ls.messages, say)
+		return true, text, err
+	}
+	r.took(ls, calls)
+	return false, "", r.ctxErr()
+}
+
+func (r *run) ctxErr() error {
+	if r.aborted() {
+		return r.ctx.Err()
+	}
+	return nil
+}
+
+func (r *run) consulted(text string, d *Decision) {
+	parts := []string{text}
+	if d.Why != "" {
+		parts = append(parts, d.Why)
+	}
+	if d.Scores != "" {
+		parts = append(parts, d.Scores)
+	}
+	if d.MS > 0 {
+		parts = append(parts, secs(d.MS))
+	}
+	r.decision(strings.Join(parts, " · "), true, d.MS, "Consulted")
+}
+
+// consult: the decision model is not sure after its second look: it consults the chat model for ONE step among its best candidates. A tool call it returns goes through the gate like
+// any other and the loop goes on with the decision model; words it returns end the turn. The chat model never owns the loop.
+func (r *run) consult(ls *loopState, d *Decision) (bool, string, error) {
+	ls.consults++
+	r.consulted("Not sure, so consulting the chat model for one step", d)
+	offer := ls.tools
+	if len(d.Candidates) > 1 {
+		offer = nil
+		for _, t := range ls.tools {
+			if contains(d.Candidates, t.Name) {
+				offer = append(offer, t)
+			}
+		}
+	}
+	calls, said, err := r.askChat(ls.messages, offer, "", "Consulting the chat model for one step", false)
+	if err != nil {
+		return true, "", err
+	}
+	var picked []ToolCall
+	for i, c := range calls {
+		for _, t := range offer {
+			if t.Name == c.Name {
+				picked = append(picked, ToolCall{fmt.Sprintf("%sconsult_%d_%d", labelID(r.label), ls.consults, i), c.Name, orDefault(c.Args, "{}")})
+				break
+			}
+		}
+	}
+	if len(picked) == 0 {
+		return true, said, nil
+	}
+	r.took(ls, picked)
+	return false, "", r.ctxErr()
+}
+
+func labelID(l string) string { return reNonWord.ReplaceAllString(l, "") }
+
+// took runs the calls of a step and keeps what they returned for the part's result.
+func (r *run) took(ls *loopState, calls []ToolCall) {
+	for _, c := range calls {
+		if c.Name == "memory_recall" {
+			ls.recalled = true
+		}
+	}
+	// one cycle's tool calls, side by side (the looking ones need no approval)
+	r.messages = ls.messages
+	tc := []any{}
+	for _, c := range calls {
+		tc = append(tc, map[string]any{"id": c.ID, "type": "function", "function": map[string]any{"name": c.Name, "arguments": c.Args}})
+	}
+	ls.messages = append(ls.messages, Message{"role": "assistant", "content": nil, "tool_calls": tc})
+	outs := make([]string, len(calls))
+	var wg sync.WaitGroup
+	for i, c := range calls {
+		wg.Add(1)
+		go func() { defer wg.Done(); outs[i] = r.useTool(c) }()
+	}
+	wg.Wait()
+	for i, c := range calls {
+		ls.messages = append(ls.messages, Message{"role": "tool", "tool_call_id": c.ID, "content": outs[i]})
+		ok := !strings.HasPrefix(outs[i], "Error: ")
+		res := "failed"
+		if ok {
+			res = "ok"
+		}
+		ls.history = append(ls.history, Step{Gist: fmt.Sprintf("%s %s -> %s: %s", c.Name, clipRunes(c.Args, 80), res, clipRunes(reSpace.ReplaceAllString(outs[i], " "), 100))})
+		ls.last = &Last{OK: ok, Text: clipRunes(outs[i], 300), Outside: ok && fromOutside(c.Name)} // a failure is the tool's own words, not a page's: only content that was read counts as outside
+		ls.outputs = append(ls.outputs, c.Name+": "+ls.last.Text)
+	}
+	r.messages = ls.messages
+}
+
+// callsOf is the calls of one decision: its tool with arguments (the decision model's or the chat model's) and the looks beside it. A string means the arguments could not be formed.
+func (r *run) callsOf(ls *loopState, d *Decision, step int) ([]ToolCall, string) {
+	var tool *ToolDef
+	for i := range ls.tools {
+		if ls.tools[i].Name == d.Name {
+			tool = &ls.tools[i]
+		}
+	}
+	args := d.Args
+	if args == nil || len(d.Missing) > 0 {
+		text := "Consulting the chat model for the arguments of " + d.Name
+		if len(d.Missing) > 0 {
+			text += ": " + strings.Join(d.Missing, ", ")
+		}
+		r.consulted(text, &Decision{})
+		if tool != nil {
+			if w := r.writeArgs(ls.messages, *tool, d.Args, d.Missing); w != nil {
+				args = w
+				for k, v := range d.Args {
+					args[k] = v
+				}
+			} else {
+				args = nil
+			}
+		}
+	}
+	if args == nil {
+		return nil, "You could not form the arguments for " + d.Name + ". Say what you need to know, and ask the person for it."
+	}
+	var calls []ToolCall
+	b, _ := json.Marshal(args)
+	calls = append(calls, ToolCall{fmt.Sprintf("%scall_%d_0", labelID(r.label), step), d.Name, string(b)})
+	for i, n := range d.Also {
+		calls = append(calls, ToolCall{fmt.Sprintf("%scall_%d_%d", labelID(r.label), step, i+1), n, "{}"})
+	}
+	return calls, ""
+}
+
+// writeArgs are the arguments of a tool the decision model chose that it could not read off the request, written by the chat model (made to call exactly that tool); nil when it cannot.
+func (r *run) writeArgs(messages []Message, tool ToolDef, known map[string]any, missing []string) map[string]any {
+	set := ""
+	if len(known) > 0 {
+		kb, _ := json.Marshal(known)
+		set = "These arguments are already set, keep them: " + string(kb) + "."
+		if len(missing) > 0 {
+			set += " Give the missing ones: " + strings.Join(missing, ", ") + "."
+		}
+		set += " "
+	}
+	ask := append(append([]Message(nil), messages...), Message{"role": "system", "content": set + theTexts().ArgRule})
+	calls, _, err := r.askChat(ask, []ToolDef{tool}, tool.Name, "Writing the arguments of "+tool.Name, true)
+	if err != nil {
+		return nil
+	}
+	for _, c := range calls {
+		if c.Name == tool.Name {
+			args := parseArgs(c.Args)
+			if len(unsaid(args, tool.Name)) > 0 {
+				return nil // something the person never gave: not a call, a question
+			}
+			return args
+		}
+	}
+	return map[string]any{}
+}
+
+var filled = map[string][]string{"chat_manage": {"id"}, "zod_open": {"chat"}}
+
+// unsaid are the names of the arguments written as null (not given): a value the person never gave must be asked for, not made up.
+func unsaid(args map[string]any, tool string) []string {
+	var out []string
+	for k, v := range args {
+		if isGap(v) && !contains(filled[tool], k) {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+func parseArgs(text string) map[string]any {
+	var v map[string]any
+	if json.Unmarshal([]byte(orDefault(text, "{}")), &v) != nil || v == nil {
+		return map[string]any{}
+	}
+	return v
+}
+
+func (r *run) totalRow(began time.Time) {
+	r.mu.Lock()
+	times := append([]turnTime(nil), r.times...)
+	r.mu.Unlock()
+	if len(times) < 2 {
+		return
+	}
+	var dn, mn int
+	var ds, ms int64
+	for _, t := range times {
+		if t.kind == "decision" {
+			dn++
+			ds += t.ms
+		} else {
+			mn++
+			ms += t.ms
+		}
+	}
+	var said []string
+	if dn > 0 {
+		said = append(said, fmt.Sprintf("%d decision%s %s", dn, plur(dn), secs(ds)))
+	}
+	if mn > 0 {
+		said = append(said, fmt.Sprintf("%d chat model request%s %s", mn, plur(mn), secs(ms)))
+	}
+	r.decision(fmt.Sprintf("The whole reply took %s: %s, the rest tools and waiting", secs(time.Since(began).Milliseconds()), strings.Join(said, ", ")), true, 0, "")
+}
+
+func plur(n int) string {
+	if n > 1 {
+		return "s"
+	}
+	return ""
+}

@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/zodagent/zod-daemon/hub"
@@ -111,19 +110,85 @@ func (h hubSessions) Get(id string, limit int) (map[string]any, []map[string]any
 }
 func (h hubSessions) Remove(id string) { h.s.remove(id) }
 
-var goHubOnce sync.Once
+// hubLink gives the Go hub the daemon's tools, in process: no token, no pairing, no round trip over HTTP. A call for a client's run is put on that client's own record.
+type hubLink struct{ d *Daemon }
+
+func (l hubLink) Tools(ctx context.Context) []hub.ToolDef {
+	res := l.d.handleRPC(ctx, rpcRequest{Method: "tools/list", ID: json.RawMessage("1")})
+	var out struct {
+		Result struct {
+			Tools []struct {
+				Name        string         `json:"name"`
+				Description string         `json:"description"`
+				InputSchema map[string]any `json:"inputSchema"`
+			} `json:"tools"`
+		} `json:"result"`
+	}
+	b, _ := json.Marshal(res)
+	_ = json.Unmarshal(b, &out)
+	var list []hub.ToolDef
+	for _, t := range out.Result.Tools {
+		list = append(list, hub.ToolDef{Name: t.Name, Description: t.Description, Parameters: t.InputSchema})
+	}
+	return list
+}
+
+func (l hubLink) Call(ctx context.Context, name string, args map[string]any, onBehalf string) hub.CallResult {
+	c := caller{session: labelHub, name: labelHub, hub: true}
+	if h := l.d.sessions.lookup(onBehalf); onBehalf != "" && h != nil {
+		c = caller{session: onBehalf, name: h.Client, version: h.Version, hub: true}
+	}
+	res := l.d.callTool(withCaller(ctx, c), name, args)
+	var out hub.CallResult
+	out.OK, _ = res["isError"].(bool)
+	out.OK = !out.OK
+	var texts []string
+	for _, c := range asAnyList(res["content"]) {
+		m, _ := c.(map[string]any)
+		switch m["type"] {
+		case "text":
+			t, _ := m["text"].(string)
+			texts = append(texts, t)
+		case "image":
+			data, _ := m["data"].(string)
+			mime, _ := m["mimeType"].(string)
+			if out.Image == "" && data != "" {
+				out.Image = "data:" + orStr(mime, "image/jpeg") + ";base64," + data
+			}
+		}
+	}
+	out.Text = strings.Join(texts, "\n")
+	return out
+}
+
+func asAnyList(v any) []any {
+	switch t := v.(type) {
+	case []any:
+		return t
+	case []map[string]any:
+		out := make([]any, len(t))
+		for i, m := range t {
+			out[i] = m
+		}
+		return out
+	}
+	return nil
+}
 
 // goHub is this daemon's hub in Go, made on first use.
 func (d *Daemon) goHub() *hub.Hub {
-	goHubOnce.Do(func() {
+	d.ghubMu.Lock()
+	defer d.ghubMu.Unlock()
+	if d.ghub == nil {
 		d.ghub = hub.New(hub.Options{
 			Files:    hubDisk{&d.hub},
 			Secrets:  hubKeys{},
 			Version:  Version,
 			Sessions: hubSessions{&d.sessions},
+			Link:     hubLink{d},
 			Notify:   func(t, b string) { go osNotify(t, b) },
 		})
-	})
+	}
 	return d.ghub
 }
 
