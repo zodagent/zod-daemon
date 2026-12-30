@@ -2106,6 +2106,16 @@ ${m.content}` };
     return m;
   });
 }
+function sameRun(history) {
+  let n = 0;
+  for (let i = history.length - 1;i >= 0 && history[i].gist === history.at(-1).gist; i--)
+    n++;
+  return n;
+}
+var decisionChoices = (tools, mine) => {
+  const searched = mine.some((h) => String(h.gist).startsWith("tools_search"));
+  return tools.filter((t) => t.function.name !== "plan_update" && !(searched && t.function.name === "tools_search"));
+};
 
 // src/client/runtime/browser-hub/planner.js
 var LIMITS = { depth: 2, nodes: 12, parts: 6, together: 3 };
@@ -2544,12 +2554,6 @@ ${t}` : t;
       throw Object.assign(new Error("aborted"), { name: "AbortError" });
     return last;
   }
-  const sameRun = (history) => {
-    let n = 0;
-    for (let i = history.length - 1;i >= 0 && history[i].gist === history.at(-1).gist; i--)
-      n++;
-    return n;
-  };
   async function decideStep(st, decider, state, tools) {
     let d = null;
     const t0 = Date.now();
@@ -2798,7 +2802,7 @@ ${lines.map((l) => `- ${l}`).join(`
       rerouted: history.length === run.reroutedAt,
       checklist: planNote(st.planList)
     };
-    const choices = tools.filter((t) => t.function.name !== "plan_update");
+    const choices = decisionChoices(tools, history.slice(before));
     const first = await decideStep(st, decider, state, choices);
     const looked = first && await lookAgain(st, decider, state, choices, first);
     if (!looked)
@@ -3677,7 +3681,12 @@ function createChatRunner({
     row.by = stepBy(ctx.models, ctx.provider);
     ctx.start();
     emit(runId, { kind: "tool_start", runId, mid, run: { ...row } });
-    const end = (ok, said, extra = {}) => {
+    const end = async (ok, said, extra = {}) => {
+      if (typeof extra.image === "string" && extra.image.startsWith("data:")) {
+        const name = `shot-${id}`.replace(/[^\w-]/g, "");
+        await files.write(`shots/${name}.txt`, extra.image);
+        extra = { ...extra, image: { url: `/api/shots/${name}`, name: "screenshot" } };
+      }
       const patch = {
         status: ok ? "success" : "error",
         result: clip9(said, 400),
@@ -3686,7 +3695,12 @@ function createChatRunner({
         ...extra
       };
       emit(runId, { kind: "tool_end", runId, mid, rid: id, patch });
-      ctx.toolRuns.push({ ...row, status: patch.status, result: patch.result });
+      ctx.toolRuns.push({
+        ...row,
+        status: patch.status,
+        result: patch.result,
+        ...patch.image ? { image: patch.image } : {}
+      });
       journal(runId, `${patch.status === "success" ? "ok" : "failed"} ${call.name} ${clip9(JSON.stringify(shown), 100)} -> ${clip9(said.replace(/\s+/g, " "), 120)}`);
       return ok ? clip9(said, RESULT_KEEP) : `Error: ${clip9(said, RESULT_KEEP)}`;
     };
@@ -6355,6 +6369,11 @@ function createBrowserHub({
       if (w)
         return w;
     }
+    const shot = /^\/api\/shots\/([\w-]{1,80})$/.exec(path);
+    if (shot && method === "GET") {
+      const dataUrl = await files.read(`shots/${shot[1]}.txt`);
+      return dataUrl?.startsWith("data:") ? { status: 200, dataUrl } : { status: 404, text: "" };
+    }
     if (path === "/api/terminal" || path === "/api/terminal/stop")
       return terminalRoute(path, body);
     if (path === "/api/daemon" || path.startsWith("/api/daemon/")) {
@@ -6715,9 +6734,9 @@ function createWriter({
       w.resolve(a);
       return true;
     },
-    cancel() {
+    cancel(why = "") {
       for (const w of [...waiting.values()])
-        w.reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+        w.reject(why ? new Error(why) : Object.assign(new Error("aborted"), { name: "AbortError" }));
     },
     async turn(st, _provider, messages, tools, toolChoice = null, label = "The chat model") {
       const kind = kindOf(label, toolChoice, tools);
@@ -6784,6 +6803,8 @@ function createListener({
   function release(session, client) {
     if (who?.session === session) {
       who = null;
+      for (const w of new Set(writers.values()))
+        w.cancel(`${client || "the listening client"} stopped listening: send it again and your own model answers`);
       say(`${client || "The client"} stopped listening: your own model answers again.`);
     }
     return { ok: true, state: "stopped" };
