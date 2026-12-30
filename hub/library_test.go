@@ -1,0 +1,154 @@
+package hub
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestParseSchedule(t *testing.T) {
+	cases := map[string]string{
+		"weekdays 09:00":                     `{"days":[1,2,3,4,5],"mode":"weekly","time":"09:00"}`,
+		"daily 8:00":                         `{"days":[0,1,2,3,4,5,6],"mode":"weekly","time":"08:00"}`,
+		"mon,wed 18:30":                      `{"days":[1,3],"mode":"weekly","time":"18:30"}`,
+		"every 15 min":                       `{"intervalSec":900,"mode":"interval"}`,
+		"every 10 s":                         `{"intervalSec":60,"mode":"interval"}`,
+		"monthly on the 15th at 08:00":       `{"dom":15,"mode":"monthly","time":"08:00"}`,
+		"first monday of the month at 08:00": `{"mode":"monthly","nth":1,"time":"08:00","weekday":1}`,
+		"once 2026-12-01 09:00":              `{"datetime":"2026-12-01T09:00","mode":"once"}`,
+		"by hand":                            `{"mode":"manual"}`,
+	}
+	for in, want := range cases {
+		b, _ := json.Marshal(parseSchedule(in))
+		if string(b) != want {
+			t.Errorf("%q: got %s, want %s", in, b, want)
+		}
+	}
+	for _, bad := range []string{"", "fortnightly 09:00", "mondayish", "whenever"} {
+		if parseSchedule(bad) != nil {
+			t.Errorf("%q should not be a schedule", bad)
+		}
+	}
+}
+
+func TestRoutineSaveHandsTheTaskToTheDaemon(t *testing.T) {
+	h, fs, _ := harness(t, &scripted{}, nil)
+	var saved map[string]any
+	h.o.Link = fakeLink{api: func(method, path string, body any) (int, map[string]any) {
+		if path == "/api/daemon/tasks/save" {
+			saved = body.(map[string]any)
+			return 200, map[string]any{"ok": true}
+		}
+		return 404, nil
+	}}
+	r := h.routines.save(context.Background(), "late-orders", "// weekdays 09:00 — list late orders\nasync (input) => 1\n")
+	if r["ok"] != true || r["synced"] != true {
+		t.Fatalf("%v", r)
+	}
+	if saved["name"] != "late-orders" || saved["what"] != "list late orders" || !strings.Contains(str(saved["script"]), "async (input) => 1") {
+		t.Fatalf("%v", saved)
+	}
+	if _, ok := fs.Read("workspace/routines/late-orders.js"); !ok {
+		t.Fatal("the routine file is not kept")
+	}
+	if bad := h.routines.save(context.Background(), "x", "no header\nasync () => 1"); bad["ok"] != false {
+		t.Fatal("a routine with no header was kept")
+	}
+	if l := h.routines.list(); len(l) != 1 || l[0]["when"] != "weekdays 09:00" {
+		t.Fatalf("%v", l)
+	}
+}
+
+func TestSkillsAgentsAndMentions(t *testing.T) {
+	h, _, _ := harness(t, &scripted{}, nil)
+	ctx := context.Background()
+	if len(h.lib.skills()) != 4 || len(h.lib.agents()) != 3 {
+		t.Fatal("the starter skills and agents were not written")
+	}
+	if ok, _ := h.lib.save("skills", map[string]any{"name": "haiku", "description": "Write a haiku.", "body": "Answer in a haiku."}); !ok {
+		t.Fatal("save")
+	}
+	if ok, _ := h.lib.save("skills", map[string]any{"name": "Bad Name", "body": "x"}); ok {
+		t.Fatal("a bad name was saved")
+	}
+	items := h.lib.mentions(ctx, "hai", "")
+	if len(items) == 0 || items[0]["name"] != "haiku" {
+		t.Fatalf("%v", items)
+	}
+	context, persona, only := h.lib.expand(ctx, "use @[haiku] and ask @[reviewer]", "")
+	if !strings.Contains(context, "Answer in a haiku.") || !strings.Contains(persona, "You are a reviewer") || len(only) != 2 {
+		t.Fatalf("%q %q %v", context, persona, only)
+	}
+	// the agent's role limits the tools the run is offered
+	r := newRun(h, ctx, "z", runExtra{only: only})
+	r.settings = h.Settings()
+	for _, tl := range r.toolsFor() {
+		if tl.Name == "fs_write" {
+			t.Fatal("a role got a tool it does not list")
+		}
+	}
+}
+
+func TestWallpapersFromTheShippedList(t *testing.T) {
+	h, fs, _ := harness(t, &scripted{}, nil)
+	var items []string
+	for i := 0; i < 50; i++ {
+		items = append(items, "https://raw.githubusercontent.com/not-ayan/storage/main/main/"+string(rune('a'+i%26))+string(rune('a'+i/26))+".jpg")
+	}
+	h.o.Fetch = func(req *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(req.URL.Path, "/wallpapers/library.json") {
+			b, _ := json.Marshal(map[string]any{"items": items})
+			return &http.Response{StatusCode: 200, Body: ioNop(string(b))}, nil
+		}
+		return &http.Response{StatusCode: 503, Body: ioNop("")}, nil
+	}
+	h.site = "https://site.example"
+	rep := h.Handle(context.Background(), Request{Method: "GET", Path: "/api/wallpaper/library", Search: "?offset=0&limit=5"})
+	m := rep.JSON.(map[string]any)
+	if m["total"] != 50 || len(m["items"].([]map[string]any)) != 5 {
+		t.Fatalf("%v", m)
+	}
+	if !strings.HasPrefix(str(m["items"].([]map[string]any)[0]["thumb"]), "https://wsrv.nl/?url=") {
+		t.Fatalf("%v", m["items"])
+	}
+	// a picture the person adds is kept in the hub's files and served back
+	up := h.Handle(context.Background(), Request{Method: "POST", Path: "/api/wallpaper/save", Body: `{"dataUrl":"data:image/png;base64,AAAA"}`})
+	u := str(up.JSON.(map[string]any)["url"])
+	if got := h.Handle(context.Background(), Request{Method: "GET", Path: u}); got.DataURL != "data:image/png;base64,AAAA" {
+		t.Fatalf("%v", got)
+	}
+	if bad := h.Handle(context.Background(), Request{Method: "POST", Path: "/api/wallpaper/save", Body: `{"dataUrl":"javascript:1"}`}); bad.JSON.(map[string]any)["ok"] != false {
+		t.Fatal("a non-picture was kept")
+	}
+	_ = fs
+	_ = time.Now
+}
+
+func TestI18nTranslatesOnlyWhatIsMissing(t *testing.T) {
+	asked := 0
+	s := &scripted{chat: nil}
+	h, fs, _ := harness(t, s, nil)
+	base := h.o.Fetch
+	h.o.Fetch = func(req *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(req.URL.Path, "/chat/completions") {
+			asked++
+			return &http.Response{StatusCode: 200, Body: ioNop(`{"choices":[{"message":{"content":"{\"Save\":\"Speichern\",\"Cancel\":\"x\\ny\"}"}}]}`)}, nil
+		}
+		return base(req)
+	}
+	r := h.Handle(context.Background(), Request{Method: "POST", Path: "/api/i18n", Body: `{"lang":"de","name":"German","strings":["Save","Cancel"]}`})
+	d := r.JSON.(map[string]any)["dict"].(map[string]any)
+	if d["Save"] != "Speichern" || d["Cancel"] != nil {
+		t.Fatalf("a translation with a line break must be dropped: %v", d)
+	}
+	h.Handle(context.Background(), Request{Method: "POST", Path: "/api/i18n", Body: `{"lang":"de","name":"German","strings":["Save"]}`})
+	if asked != 1 {
+		t.Fatalf("a label already translated was asked for again (%d requests)", asked)
+	}
+	if _, ok := fs.Read("state/i18n/de.json"); !ok {
+		t.Fatal("not kept")
+	}
+}

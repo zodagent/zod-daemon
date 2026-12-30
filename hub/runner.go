@@ -420,6 +420,18 @@ func (r *run) execute(prompt string) {
 		r.model = h.provided()
 	}
 
+	var mentionCtx string
+	if ex.caller == nil { // a third party's run reads nothing of the person's skills or files
+		var persona string
+		var only []string
+		mentionCtx, persona, only = h.lib.expand(r.ctx, prompt, str(r.settings["workFolder"]))
+		if ex.persona == "" {
+			r.ex.persona = persona
+		}
+		if r.ex.only == nil && only != nil {
+			r.ex.only = only
+		}
+	}
 	r.tools = r.toolsFor()
 	r.decider = nil
 	if len(r.tools) > 0 {
@@ -429,6 +441,9 @@ func (r *run) execute(prompt string) {
 		r.screen = s
 	}
 	talk := historyOf(chat)
+	if mentionCtx != "" && len(talk) > 0 && talk[len(talk)-1]["role"] == "user" {
+		talk[len(talk)-1]["content"] = str(talk[len(talk)-1]["content"]) + "\n\n" + mentionCtx
+	}
 	r.messages = []Message{{"role": "system", "content": r.systemPrompt() + screenNote(ex.ui)}}
 	r.messages = append(r.messages, talk...)
 	r.compact(true)
@@ -452,7 +467,11 @@ func (r *run) finish(chat *Run) {
 }
 
 func (r *run) systemPrompt() string {
-	return chatPrompt(r.decider != nil, true, truthy(r.settings["planMode"]), truthy(r.settings["subAgent"]), str(r.settings["workFolder"]))
+	p := chatPrompt(r.decider != nil, r.h.o.Link != nil, truthy(r.settings["planMode"]), truthy(r.settings["subAgent"]), str(r.settings["workFolder"]))
+	if r.ex.persona != "" {
+		p += "\n\nYour role in this chat:\n" + r.ex.persona
+	}
+	return p
 }
 
 // screenNote is what the page shows in this chat that is not in the history (settings, notifications, update cards and what was pressed): the person sees it, so questions about it are about it.

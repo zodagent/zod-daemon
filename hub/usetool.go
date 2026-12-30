@@ -154,6 +154,10 @@ func (r *run) useTool(call ToolCall) string {
 		okk, words := fn(r, args)
 		return end(okk, words, nil)
 	}
+	if strings.HasPrefix(call.Name, "routine_") {
+		okk, words := r.h.routines.tool(r.ctx, call.Name, args)
+		return end(okk, words, nil)
+	}
 	if isZodTool(call.Name) {
 		return end(false, call.Name+" is not available in the daemon's hub yet", nil)
 	}
@@ -283,17 +287,21 @@ func (r *run) toolsFor() []ToolDef {
 	}
 	var own []ToolDef
 	for _, t := range zodToolDefs() {
-		if t.Name == "plan_update" || t.Name == "theme_make" || t.Name == "wallpaper_manage" || t.Name == "update_manage" || t.Name == "connectors_manage" ||
-			t.Name == "library_manage" || strings.HasPrefix(t.Name, "agent_") {
-			continue // (not in the daemon's hub yet: later phases)
+		if t.Name == "plan_update" || t.Name == "theme_make" || strings.HasPrefix(t.Name, "agent_") {
+			continue // (plan lists, the colour theme made from words and background agents are not in the Go hub yet)
 		}
 		if truthy(r.settings["subAgent"]) && subBlocked[t.Name] {
 			continue
 		}
 		own = append(own, t)
 	}
-	tools := own
+	tools := append(own, r.h.lib.tools(truthy(r.settings["subAgent"]))...)
 	if r.h.o.Link != nil {
+		for _, rt := range theTexts().RoutineTools {
+			if !truthy(r.settings["subAgent"]) {
+				tools = append(tools, toolDefOf(rt))
+			}
+		}
 		var mcp []ToolDef
 		for _, t := range r.h.o.Link.Tools(r.ctx) {
 			if !hubDoors.MatchString(t.Name) {
@@ -301,7 +309,7 @@ func (r *run) toolsFor() []ToolDef {
 				mcp = append(mcp, t)
 			}
 		}
-		tools = append(mcp, own...)
+		tools = append(mcp, tools...)
 	}
 	if o, ok := r.ex.writer.(ToolOwner); ok {
 		tools = append(tools, o.OwnedTools()...)

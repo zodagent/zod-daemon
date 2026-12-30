@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sort"
@@ -161,6 +164,27 @@ func (l hubLink) Call(ctx context.Context, name string, args map[string]any, onB
 	return out
 }
 
+// API is the daemon's own HTTP API called in process with the admin token (connectors, tasks ...).
+func (l hubLink) API(ctx context.Context, method, path string, body any) (int, map[string]any) {
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	req, _ := http.NewRequestWithContext(ctx, method, path, rd)
+	req.Header.Set("Authorization", "Bearer "+l.d.admin)
+	req.Header.Set(hubHeader, "1")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	rec := httptest.NewRecorder()
+	l.d.apiOnce.Do(func() { l.d.apiH = l.d.handler() })
+	l.d.apiH.ServeHTTP(rec, req)
+	var out map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	return rec.Code, out
+}
+
 func asAnyList(v any) []any {
 	switch t := v.(type) {
 	case []any:
@@ -188,6 +212,19 @@ func (d *Daemon) goHub() *hub.Hub {
 			Link:     hubLink{d},
 			Notify:   func(t, b string) { go osNotify(t, b) },
 		})
+		go func() { // what the daemon ran for a routine while the app was closed is brought in, as the page used to do
+			tick := time.NewTicker(time.Minute)
+			defer tick.Stop()
+			time.Sleep(2 * time.Second)
+			for {
+				d.ghub.PullRoutines(context.Background())
+				select {
+				case <-d.quit:
+					return
+				case <-tick.C:
+				}
+			}
+		}()
 	}
 	return d.ghub
 }

@@ -60,6 +60,8 @@ type Daemon struct {
 	hub      hubStore     // the hub's files, the source of truth for the app (hubstore.go)
 	sessions sessionStore // what each MCP client did, kept on disk for the app to show as a chat (sessions.go)
 	ghubMu   sync.Mutex
+	apiOnce  sync.Once
+	apiH     http.Handler  // the daemon's own HTTP API, for the in-process hub
 	ghub     *hub.Hub      // the hub in Go (hubgo.go)
 	hub2     *hubHost      // the hub's loop as a sidecar (hubhost.go)
 	savings  savingsLedger // what the cost-saving layer spared the clients (savings.go)

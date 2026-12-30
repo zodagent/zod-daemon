@@ -276,7 +276,17 @@ func TestStoppingListeningFreesTheWaitingRun(t *testing.T) {
 	}
 }
 
-type fakeLink struct{ tools []ToolDef }
+type fakeLink struct {
+	tools []ToolDef
+	api   func(method, path string, body any) (int, map[string]any)
+}
+
+func (f fakeLink) API(_ context.Context, method, path string, body any) (int, map[string]any) {
+	if f.api == nil {
+		return 404, nil
+	}
+	return f.api(method, path, body)
+}
 
 func (f fakeLink) Tools(context.Context) []ToolDef { return f.tools }
 func (f fakeLink) Call(_ context.Context, name string, _ map[string]any, onBehalf string) CallResult {

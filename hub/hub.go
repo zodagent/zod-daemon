@@ -84,6 +84,9 @@ type Hub struct {
 	site     string
 	runner   *Runner
 	steps    *Steps
+	lib      *library
+	walls    *wallpapers
+	routines *routines
 	listener *listenerT
 	model    httpModel
 	madeChat string
@@ -106,6 +109,9 @@ func New(o Options) *Hub {
 	}
 	h.runner = newRunner(h)
 	h.steps = newSteps(h)
+	h.lib = &library{h: h}
+	h.walls = &wallpapers{h: h}
+	h.routines = &routines{h: h}
 	h.listener = newListener(h)
 	h.initModel()
 	h.Refresh()
@@ -233,6 +239,7 @@ var (
 	secretKeys    = []string{"llmApiKey", "decisionApiKey"}
 	reLookTheme   = regexp.MustCompile(`^[\w-]{1,40}$`)
 	reLookWall    = regexp.MustCompile(`^(https?://|/)[^\s"')]+$`)
+	reConnectorOp = regexp.MustCompile(`^/api/connectors/([^/]+)/(connect|disconnect)$`)
 	reShot        = regexp.MustCompile(`^/api/shots/([\w-]{1,80})$`)
 )
 
@@ -419,10 +426,50 @@ func (h *Hub) Handle(ctx context.Context, r Request) Reply {
 		return jsonReply(h.chats.compact(ctx, str(body["runId"]), 4))
 	case "/api/models":
 		return h.models(ctx, r.Search)
+	case "/api/mentions":
+		h.Refresh()
+		q, _ := url.ParseQuery(strings.TrimPrefix(r.Search, "?"))
+		var folder string
+		if q.Has("folder") {
+			folder = q.Get("folder")
+		}
+		return jsonReply(map[string]any{"ok": true, "items": h.lib.mentions(ctx, q.Get("q"), folder)})
+	case "/api/connectors":
+		return jsonReply(h.connectorsList(ctx))
+	case "/api/connectors/catalog":
+		return jsonReply(h.connectorsCatalog(ctx))
+	case "/api/workspace/browse":
+		return jsonReply(h.browse(ctx, r.Search))
+	case "/api/terminal", "/api/terminal/stop":
+		return jsonReply(h.terminal(ctx, path, body))
+	case "/api/schedules/op":
+		return jsonReply(h.routines.op(ctx, str(body["op"]), str(body["ref"]), body))
+	case "/api/i18n":
+		h.Refresh()
+		return jsonReply(h.i18n(ctx, method, r.Search, r.Body))
+	case "/api/updater/status":
+		return jsonReply(h.updaterStatus())
+	case "/api/updater/check":
+		s := h.updaterStatus()
+		s["ok"] = true
+		return jsonReply(s)
+	case "/api/updater/apply":
+		return jsonReply(map[string]any{"ok": true})
+	case "/flow/llm/window":
+		return jsonReply(map[string]any{"window": 128000})
 	case "/api/workspace":
 		return jsonReply(map[string]any{"ok": true, "folder": "", "name": ""})
 	case "/api/schedules":
 		return jsonReply(map[string]any{"ok": true, "schedules": []any{}})
+	}
+	if strings.HasPrefix(path, "/api/wallpaper") {
+		if w, ok := h.walls.route(ctx, method, pathname, r.Search, r.Body); ok {
+			return w
+		}
+	}
+	if m := reConnectorOp.FindStringSubmatch(path); m != nil && method == "POST" {
+		id, _ := url.PathUnescape(m[1])
+		return jsonReply(h.connectorsOp(ctx, id, m[2], body))
 	}
 	if strings.HasPrefix(path, "/api/") {
 		return h.more(ctx, method, path, r, body)
@@ -431,6 +478,9 @@ func (h *Hub) Handle(ctx context.Context, r Request) Reply {
 }
 
 // more is the routes a later phase adds; until then they answer plainly that they are not here.
+// PullRoutines brings in the runs the daemon made of the routines while the app was closed.
+func (h *Hub) PullRoutines(ctx context.Context) { h.routines.pullRuns(ctx) }
+
 func (h *Hub) more(ctx context.Context, method, path string, r Request, body map[string]any) Reply {
 	status := 404
 	if strings.HasPrefix(path, "/api/workspace") {

@@ -272,3 +272,9 @@ func parseJSON(s string) map[string]any {
 	_ = json.Unmarshal([]byte(s), &m)
 	return m
 }
+
+type nopCloser struct{ *strings.Reader }
+
+func (nopCloser) Close() error { return nil }
+
+func ioNop(s string) io.ReadCloser { return nopCloser{strings.NewReader(s)} }

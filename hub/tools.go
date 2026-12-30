@@ -23,6 +23,8 @@ type CallResult struct {
 type Link interface {
 	Tools(ctx context.Context) []ToolDef
 	Call(ctx context.Context, name string, args map[string]any, onBehalf string) CallResult
+	// API is the daemon's own HTTP API (connectors, tasks, sessions ...) called in process with its own authority.
+	API(ctx context.Context, method, path string, body any) (status int, out map[string]any)
 }
 
 // ── risk, wording and permission ────────────────────────────────────────────────────────────────────────────────────────
@@ -420,6 +422,11 @@ func (r *run) zodTools() map[string]toolFn {
 		"zod_open":             func(r *run, a map[string]any) (bool, string) { return h.zodOpen(r, a) },
 		"models_list":          func(r *run, a map[string]any) (bool, string) { return h.modelsList(r.ctx, str(a["query"])) },
 		"notifications_manage": func(r *run, a map[string]any) (bool, string) { return h.notificationsManage(r, a) },
+		"library_manage":       func(r *run, a map[string]any) (bool, string) { return h.libraryManage(r, a) },
+		"wallpaper_manage":     func(r *run, a map[string]any) (bool, string) { return h.wallpaperManage(r, a) },
+		"connectors_manage":    func(r *run, a map[string]any) (bool, string) { return h.connectorsManage(r, a) },
+		"update_manage":        func(r *run, a map[string]any) (bool, string) { return h.updateManage(r, a) },
+		"skill_use":            func(r *run, a map[string]any) (bool, string) { return h.lib.skill(str(a["skill"])) },
 	}
 }
 
