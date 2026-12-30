@@ -76,12 +76,9 @@ func TestHubSidecarRunsTheLoopForAnMCPClient(t *testing.T) {
 	if r["state"] != "ask" || ask["kind"] != "step" {
 		t.Fatalf("first: %v", r)
 	}
-	names := map[string]bool{}
-	for _, x := range ask["tools"].([]any) {
-		names[x.(string)] = true
-	}
-	if !names["fs_read"] || names["zod_start"] || names["zod_settings"] || names["chat_manage"] {
-		t.Fatalf("the client is offered the daemon's tools, never the hub's doors or Zod's own settings: %v", names)
+	// a long tool list is not repeated to a client that has it: the ask says "any tool of the daemon", and never offers the hub's doors or Zod's own settings
+	if len(ask["tools"].([]any)) != 1 || ask["tools"].([]any)[0] != "(any tool of the daemon)" || strings.Contains(jsonOf(ask), "zod_") || strings.Contains(jsonOf(ask), "chat_manage") {
+		t.Fatalf("tools in the ask: %v", ask["tools"])
 	}
 	r2 := step(t, d, "mcp-a", "zod_next", map[string]any{"run": r["run"], "answer": map[string]any{"id": ask["id"], "calls": []any{map[string]any{"name": "fs_read", "arguments": map[string]any{"path": file}}}}})
 	ask2, _ := r2["ask"].(map[string]any)

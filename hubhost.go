@@ -206,6 +206,7 @@ func killTreeCmd(c *exec.Cmd) {
 // runtime is not an error: it is said in the status, and looked for again every half minute (the person may be installing it).
 func (d *Daemon) hubHostRun(stop <-chan struct{}) {
 	pause := 2 * time.Second
+	triedInstall := false
 	for {
 		cmd, err := d.hubStartOnce()
 		switch {
@@ -229,6 +230,17 @@ func (d *Daemon) hubHostRun(stop <-chan struct{}) {
 			pause = min(pause*2, 5*time.Minute)
 		case d.hub2.snapshot()["state"] == "no-runtime":
 			pause = 30 * time.Second
+			if !triedInstall && os.Getenv("ZOD_DAEMON_NO_RUNTIME_INSTALL") == "" {
+				// the app lives in the hub, and the hub needs Bun: fetch it once (checked against Bun's published SHA-256, the same as `runtime install`)
+				triedInstall = true
+				d.hub2.set("no-runtime", "installing the JavaScript runtime (Bun) the hub runs on")
+				d.logf("hub: installing the runtime (Bun %s)", bunVersion)
+				if _, ierr := installBun(bunVersion, "", func(m string) { d.logf("hub: %s", m) }); ierr != nil {
+					d.logf("hub: the runtime could not be installed: %v", ierr)
+					d.hub2.set("no-runtime", "the runtime could not be installed ("+ierr.Error()+"): zod-daemon runtime install")
+				}
+				pause = time.Second
+			}
 		default:
 			d.logf("hub sidecar: %v", err)
 			d.hub2.set("failed", err.Error())
@@ -320,12 +332,13 @@ func (d *Daemon) hubHostAPI(w http.ResponseWriter, r *http.Request) {
 			Path   string `json:"path"`
 			Search string `json:"search"`
 			Body   string `json:"body"`
+			Site   string `json:"site"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, hubFileMax+1<<20)).Decode(&body); err != nil {
 			writeJSON(w, 400, map[string]any{"ok": false, "error": "could not read the request"})
 			return
 		}
-		rep, err := d.hubCall(r.Context(), map[string]any{"caller": map[string]any{"kind": "owner"}, "method": body.Method, "path": body.Path, "search": body.Search, "body": body.Body})
+		rep, err := d.hubCall(r.Context(), map[string]any{"caller": map[string]any{"kind": "owner"}, "method": body.Method, "path": body.Path, "search": body.Search, "body": body.Body, "site": body.Site})
 		if err != nil {
 			writeJSON(w, 503, map[string]any{"ok": false, "error": err.Error()})
 			return
