@@ -307,15 +307,18 @@ func (d *Daemon) hubCall(ctx context.Context, req map[string]any) (hubReply, err
 	return out, nil
 }
 
-// ownerOnly says whether a request carries a paired browser's token. The admin token (the CLI, MCP clients on this computer) is not the owner's window: it never reaches the
-// hub's owner routes, so a client cannot change settings, Auto mode, chats or approvals through them.
-func (d *Daemon) ownerOnly(w http.ResponseWriter, r *http.Request) bool {
+// hubCaller says who is asking the hub's own routes and lets in both kinds of caller the person trusts: a paired browser (the Zod app: the owner) and the admin token (the CLI, MCP
+// clients on this computer: a third-party agent). A third party may do anything the person can; what it did is on its own record (its session and client name travel with the call).
+func (d *Daemon) hubCaller(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
 	t := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 	if t != "" && d.tokens.valid(t) {
-		return true
+		return map[string]any{"kind": "owner"}, true
 	}
-	writeJSON(w, 403, map[string]any{"ok": false, "error": "the hub's own routes are for a paired browser (the Zod app), not for the admin token"})
-	return false
+	if d.isAdmin(r) {
+		return map[string]any{"kind": "mcp", "session": "admin", "client": "the admin token"}, true
+	}
+	writeJSON(w, 403, map[string]any{"ok": false, "error": "the hub's own routes are for a paired browser or the admin token"})
+	return nil, false
 }
 
 func (d *Daemon) hubHostAPI(w http.ResponseWriter, r *http.Request) {
@@ -324,7 +327,8 @@ func (d *Daemon) hubHostAPI(w http.ResponseWriter, r *http.Request) {
 	case op == "" && r.Method == http.MethodGet:
 		writeJSON(w, 200, map[string]any{"ok": true, "hub": d.hub2.snapshot()})
 	case op == "call" && r.Method == http.MethodPost:
-		if !d.ownerOnly(w, r) {
+		caller, ok := d.hubCaller(w, r)
+		if !ok {
 			return
 		}
 		var body struct {
@@ -338,14 +342,14 @@ func (d *Daemon) hubHostAPI(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 400, map[string]any{"ok": false, "error": "could not read the request"})
 			return
 		}
-		rep, err := d.hubCall(r.Context(), map[string]any{"caller": map[string]any{"kind": "owner"}, "method": body.Method, "path": body.Path, "search": body.Search, "body": body.Body, "site": body.Site})
+		rep, err := d.hubCall(r.Context(), map[string]any{"caller": caller, "method": body.Method, "path": body.Path, "search": body.Search, "body": body.Body, "site": body.Site})
 		if err != nil {
 			writeJSON(w, 503, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
 		writeJSON(w, 200, map[string]any{"ok": true, "status": rep.Status, "json": rep.JSON, "text": rep.Text, "dataUrl": rep.DataURL})
 	case op == "events" && r.Method == http.MethodGet:
-		if d.ownerOnly(w, r) {
+		if _, ok := d.hubCaller(w, r); ok {
 			d.hubEvents(w, r)
 		}
 	default:

@@ -1857,7 +1857,6 @@ function budgetOf(settings = {}, now = () => Date.now()) {
 }
 
 // src/client/runtime/browser-hub/caller-tools.js
-var callerTools = (mcpTools) => openAiTools(mcpTools);
 function ownedOf(writer) {
   return (typeof writer?.ownedTools === "function" ? writer.ownedTools() : []).map((t) => ({
     type: "function",
@@ -3743,12 +3742,9 @@ function createChatRunner({
       return end(false, String(e?.message || e));
     }
   }
-  const callerList = async () => callerTools(agent?.link.paired() ? await agent.link.tools() : []);
-  async function toolsFor(settings, only = null, caller = null) {
+  async function toolsFor(settings, only = null) {
     if (settings.planMode)
       return [];
-    if (caller)
-      return callerList();
     const own = settings.subAgent ? ZOD_TOOLS.filter((t) => !SUB_BLOCKED.has(t.function.name)) : ZOD_TOOLS;
     const mine = libraryTools(await library.skills(), settings.subAgent ? [] : await library.agents());
     const base = [...own, ...mine];
@@ -3808,7 +3804,7 @@ ${ui.slice(0, 3000)}` : "";
     const caller = extra?.caller || null;
     const mentioned = caller ? { context: "", persona: "", only: null } : await library.expand(prompt, settings.workFolder);
     const persona = caller ? "" : extra?.persona || mentioned.persona;
-    const tools = [...await toolsFor(settings, extra?.only ?? mentioned.only, caller), ...ownedOf(extra?.writer)];
+    const tools = [...await toolsFor(settings, extra?.only ?? mentioned.only), ...ownedOf(extra?.writer)];
     const decider = tools.length ? deciderFor(settings) : null;
     const st = newState(runId, ctl, settings);
     st.tools = tools;
@@ -6339,9 +6335,7 @@ function createBrowserHub({
       return daemonControl(sub, DAEMON_WITH_BODY[sub](body));
     return DAEMON_PLAIN.has(sub) ? daemonControl(sub) : null;
   }
-  async function handle(method, pathname, search = "", bodyText = "", caller = undefined) {
-    if (caller && caller.kind !== "owner")
-      return json2({ ok: false, error: "this is the owner of Zod only" }, 403);
+  async function handle(method, pathname, search = "", bodyText = "", _caller = undefined) {
     method = method.toUpperCase();
     const path = pathname.replace(/\/+$/, "") || "/";
     let body = {};
@@ -7144,8 +7138,8 @@ function createHubHost({ dir, secretsFile, daemon, fetchImpl, version = "0.0.0",
     const caller = req?.caller;
     if (req?.op === "step")
       return step(req, caller);
-    if (caller?.kind !== "owner")
-      return { status: 403, json: { ok: false, error: "this is the owner of Zod only" } };
+    if (caller?.kind !== "owner" && !(caller?.kind === "mcp" && caller.session))
+      return { status: 403, json: { ok: false, error: "no caller: the daemon says who asks" } };
     if (/^https?:\/\//.test(String(req.site || "")))
       site = String(req.site);
     return hub.handle(String(req.method || "GET"), String(req.path || "/"), String(req.search || ""), String(req.body ?? ""), caller);

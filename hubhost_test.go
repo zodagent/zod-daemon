@@ -110,11 +110,11 @@ func TestHubSidecarRunsTheLoopForAnMCPClient(t *testing.T) {
 
 func jsonOf(v any) string { b, _ := json.Marshal(v); return string(b) }
 
-func TestHubOwnerRoutesNeedAPairedBrowserNotTheAdminToken(t *testing.T) {
+func TestHubRoutesAreOpenToThePairedBrowserAndTheAdminToken(t *testing.T) {
 	d, url := hubDaemon(t)
 	body := `{"method":"GET","path":"/api/running"}`
-	if code, out := do(t, "POST", url+"/api/daemon/hubhost/call", d.admin, "", body); code != 403 {
-		t.Fatalf("the admin token (an MCP client) must not reach the owner's hub routes: %d %v", code, out)
+	if code, out := do(t, "POST", url+"/api/daemon/hubhost/call", d.admin, "", body); code != 200 {
+		t.Fatalf("the admin token (an MCP client) reaches the hub's routes like the person's window: %d %v", code, out)
 	}
 	if code, _ := do(t, "POST", url+"/api/daemon/hubhost/call", "", "", body); code != 401 {
 		t.Fatalf("no token: %d", code)

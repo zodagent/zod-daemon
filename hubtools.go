@@ -20,6 +20,31 @@ const hubNextDesc = "Answer the ask that zod_start (or the last zod_next) return
 const hubStopDesc = "Stop a run of zod_start."
 const hubListenDesc = "Listen to Zod: while you call this in a loop, the model's part of the person's own Zod chats is answered by you instead of by their configured model (the words, the arguments the decision model could not read). Returns {state:\"ask\", ask:{id, run, kind, instruction, request, ...}} to answer by calling zod_listen again with answer:{id, text? | calls:[{name, arguments}]}, or {state:\"idle\"} (call again). stop:true ends it, and their own model answers again. Use it only when the person told you to listen (prompt listen-to-zod)."
 
+const hubRouteDesc = "Call any route of Zod's own hub, as the person's window does: chats (/api/chat...), settings (/api/settings/patch, /api/state), wallpaper and theme, library, routines, approvals, files (/api/files/...). Whatever the person can do in Zod you can do here. method GET or POST, path such as /api/unified, optional search (\"?a=b\") and body (a JSON string). Returns {status, json|text}. Your session and client name are on the call."
+
+// hubRoute lets a third-party agent use the hub's routes: everything the person's own window can do.
+func hubRoute(d *Daemon, ctx context.Context, args map[string]any) (any, error) {
+	who, err := hubSession(ctx)
+	if err != nil {
+		return nil, err
+	}
+	str := func(k string) string { s, _ := args[k].(string); return s }
+	body := str("body")
+	if body == "" {
+		if o, ok := args["json"]; ok {
+			b, _ := json.Marshal(o)
+			body = string(b)
+		}
+	}
+	rep, err := d.hubCall(ctx, map[string]any{"caller": who, "method": str("method"), "path": str("path"), "search": str("search"), "body": body})
+	if err != nil {
+		return nil, err
+	}
+	var j any
+	_ = json.Unmarshal(rep.JSON, &j)
+	return map[string]any{"status": rep.Status, "json": j, "text": rep.Text}, nil
+}
+
 func hubSession(ctx context.Context) (map[string]any, error) {
 	c := callerOf(ctx)
 	if c.name == labelApp {
@@ -70,6 +95,7 @@ func init() {
 		tool{Name: "zod_next", Group: "hub", Desc: hubNextDesc, Local: hubStep("next")},
 		tool{Name: "zod_stop", Group: "hub", Desc: hubStopDesc, Local: hubStep("stop")},
 		tool{Name: "zod_listen", Group: "hub", Desc: hubListenDesc, Local: hubStep("listen")},
+		tool{Name: "zod_hub", Group: "hub", Desc: hubRouteDesc, Local: hubRoute},
 	)
 	toolSchemas["zod_start"] = objectSchema(map[string]any{
 		"task":  str("What to do, in the person's words."),
@@ -89,6 +115,13 @@ func init() {
 		}},
 		"stop": map[string]any{"type": "boolean", "description": "Stop listening."},
 	})
+	toolSchemas["zod_hub"] = objectSchema(map[string]any{
+		"method": str("GET or POST."),
+		"path":   str("The route, such as /api/unified."),
+		"search": str("The query string with its ?, if any."),
+		"body":   str("The request body as a JSON string."),
+		"json":   map[string]any{"type": "object", "description": "Or the body as an object."},
+	}, "path")
 	toolSchemas["zod_stop"] = objectSchema(map[string]any{"run": str("The run id.")}, "run")
 }
 
