@@ -6084,6 +6084,12 @@ var NOT_HERE = {
 };
 var SECRET_KEYS = ["llmApiKey", "decisionApiKey"];
 var MODEL_SETTINGS = new Set(["llmBaseUrl", "llmModel", "decisionModel", "decisionBaseUrl"]);
+var LOOK_OK = {
+  appearance: (v) => ["dark", "light", "auto"].includes(v),
+  colorTheme: (v) => typeof v === "string" && /^[\w-]{1,40}$/.test(v),
+  wallUrl: (v) => typeof v === "string" && /^(https?:\/\/|\/)[^\s"')]{1,1500}$/.test(v),
+  wallOn: (v) => typeof v === "boolean"
+};
 var DAEMON_PLAIN = new Set(["pause", "resume", "restart", "quit", "extension/install", "sessions/clear"]);
 var DAEMON_WITH_BODY = {
   "sessions/remove": (b) => ({ id: String(b?.id || "") }),
@@ -6378,7 +6384,7 @@ function createBrowserHub({
         return w;
     }
     if (path === "/api/settings/patch" && method === "POST") {
-      const patch = Object.fromEntries(Object.entries(body.patch || {}).filter(([k, v]) => MODEL_SETTINGS.has(k) && typeof v === "string"));
+      const patch = Object.fromEntries(Object.entries(body.patch || {}).filter(([k, v]) => MODEL_SETTINGS.has(k) && typeof v === "string" || LOOK_OK[k]?.(v)));
       await setSettings(patch);
       return json2({ ok: true, set: Object.keys(patch) });
     }
@@ -6411,9 +6417,19 @@ function createBrowserHub({
           },
           model: linked(),
           listener: listener?.status?.() || { active: false },
+          look: {
+            appearance: settingsCache.appearance || "dark",
+            colorTheme: settingsCache.colorTheme || "default",
+            wallUrl: settingsCache.wallUrl || ""
+          },
           decision: (() => {
             const d = decisionOf(settingsCache, (k) => secretStore.get(k));
-            return { ready: !!d?.ready, name: d?.model || "", off: !!settingsCache.decisionOff };
+            return {
+              ready: !!d?.ready,
+              name: d?.model || "",
+              off: !!settingsCache.decisionOff,
+              base: settingsCache.decisionBaseUrl || settingsCache.llmBaseUrl || ""
+            };
           })(),
           websockets: [],
           defaults: {},
