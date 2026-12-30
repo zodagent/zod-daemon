@@ -1849,6 +1849,15 @@ function ownedOf(writer) {
     }
   }));
 }
+var clipText = (s, n) => String(s).length > n ? `${String(s).slice(0, n - 1)}\u2026` : String(s);
+var callerTitle = (caller, prompt) => `${clipText(caller.client || "MCP client", 24)}: ${clipText(String(prompt).replace(/\s+/g, " "), 60)}`;
+function callerNote(caller, st) {
+  const w = st.writer?.stats || { asks: 0, byKind: {} };
+  const kinds = Object.entries(w.byKind).map(([k, n]) => `${n} ${k}`).join(", ");
+  const steps = st.toolRuns.filter((t) => t.name !== "decision");
+  const decisions = st.times.filter((t) => t.kind === "decision").length;
+  return `Done for ${caller.client || "an MCP client"} (session ${caller.session}): ${steps.length} tool call${steps.length === 1 ? "" : "s"}${steps.length ? ` (${[...new Set(steps.map((t) => t.name))].join(", ")})` : ""}, ${decisions} decision-model request${decisions === 1 ? "" : "s"}; its own model was asked ${w.asks} time${w.asks === 1 ? "" : "s"}${kinds ? ` (${kinds})` : ""}.`;
+}
 
 // src/client/runtime/browser-hub/chat-words.js
 var SUMMARISE = "Summarise this earlier part of a chat in under 300 words: what the person wants, what was decided, what was done (tools used and what they returned), and anything still open. Plain sentences, no preamble.";
@@ -5369,7 +5378,7 @@ function createChatRunner({
       const scoped = scopeCall(call.name, args, ctx.settings.workFolder);
       if (scoped.error)
         return end(false, scoped.error);
-      const r = await agent.link.call(call.name, scoped.args);
+      const r = await agent.link.call(call.name, scoped.args, ctx.caller?.session);
       return end(r.ok, emptyHelp(call.name, r) || withExtensionHelp(call.name, r) || (r.image ? "(a picture was taken)" : "(done)"), r.image ? { image: r.image } : {});
     } catch (e) {
       return end(false, String(e?.message || e));
@@ -5410,6 +5419,8 @@ ${ui.slice(0, 3000)}` : "";
   async function execute(runId, prompt, extra, ctl) {
     const began = Date.now();
     const run = await load(runId, prompt);
+    if (extra?.caller)
+      run.title = callerTitle(extra.caller, prompt);
     if (extra?.folder && !extra.sub)
       Object.assign(run, folderMeta(extra.folder));
     const settings = {
@@ -5454,6 +5465,15 @@ ${mentioned.context}`;
     const messages = await contextFor(st, [{ role: "system", content: systemFor(settings, decider, persona) + screenNote(extra?.ui) }, ...talk], decider);
     await respond(st, run, st.provider, messages, tools, decider);
     totalRow(st, began);
+    if (caller)
+      run.messages.push({
+        mid: rid("a"),
+        role: "assistant",
+        text: callerNote(caller, st),
+        time: clock(),
+        senderId: "assistant",
+        senderName: "Zod"
+      });
     const done = extra?.sub || extra?.caller ? null : finishedNote(run, prompt, runId);
     if (done)
       await notes?.add(done).catch(() => {});
@@ -5930,12 +5950,16 @@ function createDaemonLink({ store, fetchImpl = (url, init = undefined) => fetch(
     toolCache = null;
     return { ok: true, port: target.port, url: target.url };
   }
-  async function api(method, path, body, withStatus = false) {
+  async function api(method, path, body, withStatus = false, extra = {}) {
     if (!conn)
       throw new Error("not paired with the daemon");
     const send = () => fetchImpl(`${baseOf(conn)}${path}`, {
       method,
-      headers: { authorization: `Bearer ${conn.token}`, ...body ? { "content-type": "application/json" } : {} },
+      headers: {
+        authorization: `Bearer ${conn.token}`,
+        ...body ? { "content-type": "application/json" } : {},
+        ...extra
+      },
       body: body ? JSON.stringify(body) : undefined
     });
     const gone = () => new Error(conn?.url ? `the daemon at ${conn.url} is not answering` : "the daemon is not answering (is it running? zod-daemon start)");
@@ -5965,8 +5989,8 @@ function createDaemonLink({ store, fetchImpl = (url, init = undefined) => fetch(
       return { status: r.status, json: await r.json().catch(() => null) };
     return r.json();
   }
-  async function mcp(method, params) {
-    const msg = await api("POST", "/mcp", { jsonrpc: "2.0", id: Date.now(), method, params });
+  async function mcp(method, params, extra = {}) {
+    const msg = await api("POST", "/mcp", { jsonrpc: "2.0", id: Date.now(), method, params }, false, extra);
     if (msg?.error)
       throw new Error(msg.error.message || "the daemon refused");
     return msg?.result;
@@ -6018,8 +6042,8 @@ function createDaemonLink({ store, fetchImpl = (url, init = undefined) => fetch(
         return [];
       }
     },
-    async call(name, args = {}) {
-      const r = await mcp("tools/call", { name, arguments: args });
+    async call(name, args = {}, onBehalfOf = "") {
+      const r = await mcp("tools/call", { name, arguments: args }, onBehalfOf ? { "x-zod-on-behalf": onBehalfOf } : {});
       const content = r?.content || [];
       const text = content.filter((c) => c.type === "text").map((c) => c.text).join(`
 `);
@@ -8398,7 +8422,7 @@ function createBrowserHub({
       return json2(NOT_HERE, path.startsWith("/api/workspace") ? 200 : 404);
     return json2({ ok: false, error: "not found" }, 404);
   }
-  return { handle, emit, runner, sockets, files, refresh, updater, logs, link, routines };
+  return { handle, emit, runner, sockets, files, refresh, updater, logs, link, routines, notes };
 }
 
 // src/client/runtime/hub-host/disk-store.js
@@ -8610,7 +8634,9 @@ function createWriter({ owned = [], onAsk = () => {}, answerTimeoutMs = 10 * 60 
       const got = await ask(kind, {
         instruction: INSTRUCTION[kind] || INSTRUCTION.reply,
         ...compactAsk(messages),
-        ...offered.length ? { tools: offered.map((t) => t.function.name) } : {},
+        ...offered.length ? {
+          tools: offered.length > 12 ? [...own.keys(), "(any tool of the daemon)"] : offered.map((t) => t.function.name)
+        } : {},
         ...toolChoice ? { must: toolChoice.function?.name } : {}
       }, st.signal);
       st.times?.push({ kind: "model", ms: Date.now() - t0 });
@@ -8681,6 +8707,14 @@ function createSteps({ hub, windowOpen = () => false, waitMs = WAIT_MS2, now = D
       return;
     }
     r.refused.push(clip15(e.text || "", 200));
+    hub.notes.add({
+      id: `refused-${e.id}`,
+      kind: "approval",
+      tone: "warn",
+      title: `${r.client || "A client"} was refused`,
+      body: `${clip15(e.text || "", 200)} (open Zod to allow such things)`,
+      runId: r.id
+    }).catch(() => {});
     queueMicrotask(() => hub.runner.answer(e.id, false));
   }
   hub.sockets.add({
@@ -8921,7 +8955,9 @@ var host = createHubHost({
   dir: join2(dir, "files"),
   secretsFile: join2(dir, "secrets.json"),
   daemon: { url: env.ZOD_DAEMON_URL || "", token: env.ZOD_DAEMON_TOKEN || "" },
-  version: env.ZOD_HUB_VERSION || "0.0.0"
+  version: env.ZOD_HUB_VERSION || "0.0.0",
+  notify: (title, body) => process.stdout.write(`ZOD_HUB_NOTIFY ${JSON.stringify({ title, body })}
+`)
 });
 await host.ready();
 var server = serveHub({ host, token });

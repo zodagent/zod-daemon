@@ -65,6 +65,7 @@ func step(t *testing.T, d *Daemon, session, tool string, args map[string]any) ma
 
 func TestHubSidecarRunsTheLoopForAnMCPClient(t *testing.T) {
 	d, _ := hubDaemon(t)
+	d.sessions.open("mcp-a", "claude-code", "1", false)
 	file := filepath.Join(t.TempDir(), "note.txt")
 	if err := os.WriteFile(file, []byte("the answer is 42"), 0o600); err != nil {
 		t.Fatal(err)
@@ -90,6 +91,17 @@ func TestHubSidecarRunsTheLoopForAnMCPClient(t *testing.T) {
 	end := step(t, d, "mcp-a", "zod_next", map[string]any{"run": r["run"], "answer": map[string]any{"id": ask2["id"], "text": "It says the answer is 42."}})
 	if end["state"] != "done" || end["reply"] != "It says the answer is 42." {
 		t.Fatalf("end: %v", end)
+	}
+	// the tool the hub ran for the run is on this client's own record, not on a session of the hub's
+	_, calls := d.sessions.get("mcp-a", 0, 100)
+	seen := false
+	for _, c := range calls {
+		if c.Tool == "fs_read" {
+			seen = true
+		}
+	}
+	if !seen {
+		t.Fatalf("fs_read is not on the client's record: %+v", calls)
 	}
 	// the run belongs to its session
 	other := step(t, d, "mcp-b", "zod_next", map[string]any{"run": r["run"]})
@@ -172,4 +184,9 @@ func TestHubSaysWhenThereIsNoRuntime(t *testing.T) {
 	if _, err := d.hubStartOnce(); err == nil || d.hub2.snapshot()["state"] != "no-runtime" {
 		t.Fatalf("state: %v %v", d.hub2.snapshot(), err)
 	}
+}
+
+func TestOSNotifyNeverFails(t *testing.T) {
+	t.Setenv("PATH", "") // no notify-send, no osascript: nothing to show it with is not an error
+	osNotify("Zod needs your OK", "a client was refused")
 }

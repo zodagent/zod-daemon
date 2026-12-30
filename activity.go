@@ -26,6 +26,7 @@ const (
 	labelDaemon    = "daemon" // a call made inside the daemon with no caller known (not a client of the control API or MCP)
 	viaScript      = "script"
 	sessionHeader  = "Mcp-Session-Id"
+	onBehalfHeader = "X-Zod-On-Behalf"
 	clientHeader   = "X-Zod-Client"
 	taskHeader     = "X-Zod-Task"
 	maxActivityLim = 500
@@ -310,6 +311,12 @@ func (d *Daemon) callerFor(r *http.Request) caller {
 		return caller{session: labelRoutine + ":" + task, name: labelRoutine}
 	case h == labelApp, r.Header.Get("Origin") != "":
 		return caller{session: labelApp, name: labelApp}
+	}
+	// the hub's own tool calls for a client's run are put on that client's record (attribution only: the token, not this header, is the access)
+	if on := strings.TrimSpace(r.Header.Get(onBehalfHeader)); on != "" && d.isAdmin(r) {
+		if h := d.sessions.lookup(on); h != nil {
+			return caller{session: on, name: h.Client, version: h.Version}
+		}
 	}
 	id := r.Header.Get(sessionHeader)
 	if c := d.activity.resolve(id, r.RemoteAddr); c.session != labelMCP || id == "" {

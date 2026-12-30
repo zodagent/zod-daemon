@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -166,6 +167,12 @@ func (d *Daemon) hubStartOnce() (*exec.Cmd, error) {
 	go func() {
 		sc := bufio.NewScanner(out)
 		for sc.Scan() {
+			if rest, ok := strings.CutPrefix(sc.Text(), "ZOD_HUB_NOTIFY "); ok {
+				var n struct{ Title, Body string }
+				if json.Unmarshal([]byte(rest), &n) == nil {
+					go osNotify(n.Title, n.Body)
+				}
+			}
 			if rest, ok := strings.CutPrefix(sc.Text(), "ZOD_HUB_READY "); ok {
 				if n, err := strconv.Atoi(strings.TrimSpace(rest)); err == nil {
 					ready <- n
@@ -233,6 +240,26 @@ func (d *Daemon) hubHostRun(stop <-chan struct{}) {
 		case <-time.After(pause):
 		}
 	}
+}
+
+// osNotify shows a desktop notification, best effort: notify-send on Linux, osascript on macOS, a message box through PowerShell on Windows. Nothing to install; a failure is not an error.
+func osNotify(title, body string) {
+	title, body = clipLabel(title), clipLabel(body)
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "linux":
+		cmd = exec.Command("notify-send", "--", title, body)
+	case "darwin":
+		cmd = exec.Command("osascript", "-e", "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run", "--", title, body)
+	case "windows":
+		cmd = exec.Command("powershell", "-NoProfile", "-Command", "Add-Type -AssemblyName System.Windows.Forms; $n = New-Object System.Windows.Forms.NotifyIcon; $n.Icon = [System.Drawing.SystemIcons]::Information; $n.Visible = $true; $n.ShowBalloonTip(8000, $args[0], $args[1], 'Info'); Start-Sleep 9; $n.Dispose()", title, body)
+	default:
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	c := exec.CommandContext(ctx, cmd.Path, cmd.Args[1:]...)
+	_ = c.Run()
 }
 
 // ── calling it ───────────────────────────────────────────────────────────────────────────────────────────────────────────
