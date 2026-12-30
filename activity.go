@@ -27,6 +27,8 @@ const (
 	viaScript      = "script"
 	sessionHeader  = "Mcp-Session-Id"
 	onBehalfHeader = "X-Zod-On-Behalf"
+	hubHeader      = "X-Zod-Hub" // "1" from the hub sidecar (with the admin token)
+	labelHub       = "zod-hub"
 	clientHeader   = "X-Zod-Client"
 	taskHeader     = "X-Zod-Task"
 	maxActivityLim = 500
@@ -83,6 +85,7 @@ func (a *activityLog) clock() time.Time {
 type caller struct {
 	session, name, version string
 	nested                 bool // the call is a step inside another call
+	hub                    bool // the call is the hub's own, for a run of its own: it has not seen what an earlier call answered, so the saving layer's "not sent again" shortcuts do not apply
 }
 
 type callerKey struct{}
@@ -313,10 +316,11 @@ func (d *Daemon) callerFor(r *http.Request) caller {
 		return caller{session: labelApp, name: labelApp}
 	}
 	// the hub's own tool calls for a client's run are put on that client's record (attribution only: the token, not this header, is the access)
-	if on := strings.TrimSpace(r.Header.Get(onBehalfHeader)); on != "" && d.isAdmin(r) {
-		if h := d.sessions.lookup(on); h != nil {
-			return caller{session: on, name: h.Client, version: h.Version}
+	if d.isAdmin(r) && r.Header.Get(hubHeader) == "1" {
+		if h := d.sessions.lookup(strings.TrimSpace(r.Header.Get(onBehalfHeader))); h != nil {
+			return caller{session: strings.TrimSpace(r.Header.Get(onBehalfHeader)), name: h.Client, version: h.Version, hub: true}
 		}
+		return caller{session: labelHub, name: labelHub, hub: true}
 	}
 	id := r.Header.Get(sessionHeader)
 	if c := d.activity.resolve(id, r.RemoteAddr); c.session != labelMCP || id == "" {

@@ -207,7 +207,7 @@ func argsKey(name string, args map[string]any) string {
 // shortcut answers a call without running it, when it can: an unchanged file for an MCP client, or a recent identical web answer. nil means "run it".
 func (d *Daemon) shortcut(who caller, name string, args map[string]any) (map[string]any, saved) {
 	l := &d.savings
-	if argBool(args, "fresh", false) {
+	if argBool(args, "fresh", false) || who.hub {
 		return nil, saved{}
 	}
 	l.mu.Lock()

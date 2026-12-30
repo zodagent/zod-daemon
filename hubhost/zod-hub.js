@@ -230,6 +230,26 @@ function questionsFor(tools, { did = false, memory = false, injection = false, p
   };
 }
 
+// src/client/runtime/browser-hub/named-things.js
+var URL_RE = /https?:\/\/[^\s"'<>)\]]+/g;
+var PATH_RE = /(?:^|[\s("'`])((?:~|\.{1,2})?\/[\w.~@%+-][\w.~@%+/-]*)/g;
+var QUOTED_RE = /"([^"\n]{2,120})"|'([^'\n]{2,120})'|`([^`\n]{2,120})`/g;
+var tidy = (s) => String(s).replace(/[.,;:!?)]+$/, "");
+function namedThings(text) {
+  const t = String(text || "");
+  const urls = t.match(URL_RE) || [];
+  const rest = t.replace(URL_RE, " ");
+  const paths = [...rest.matchAll(PATH_RE)].map((m) => m[1]);
+  const quoted = [...t.matchAll(QUOTED_RE)].map((m) => m[1] || m[2] || m[3]);
+  const all = [...urls, ...paths, ...quoted].map(tidy).filter((s) => s.length > 1);
+  return [...new Set(all)].slice(0, 8);
+}
+function notYetUsed(request, history) {
+  const did = history.map((h) => String(h.gist || "")).join(`
+`);
+  return namedThings(request).filter((x) => !did.includes(x));
+}
+
 // src/shared/plan-list.js
 var PLAN_LIMITS = { steps: 12, text: 90 };
 var clip2 = (s, n = PLAN_LIMITS.text) => {
@@ -873,6 +893,7 @@ var T = {
   risk: 0.5
 };
 var NOT_EXTRACTED = new Set(["code", "content", "script", "body", "text"]);
+var NAMED_ARG = /(path|file|dir|directory|folder|url|uri|link|href|src|source|dest|destination|target|query)$/i;
 var KINDS = { string: "extract_text", number: "extract_number", integer: "extract_number" };
 var RETRY = /\b(429|500|502|503|504)\b/;
 var unsupported = new Set;
@@ -1086,8 +1107,10 @@ function createDecider(cfg) {
     const required = new Set(tool.function.parameters?.required || []);
     const readable = ([k, v]) => !NOT_EXTRACTED.has(k) && (isEnum(v) || (v?.type in KINDS) || v?.type === "boolean");
     const wanted = props.filter(readable).slice(0, 8);
-    if (!wanted.length || cfg.extract === false || unsupported.has(cfg.model))
+    if (!wanted.length)
       return null;
+    if (cfg.extract === false || unsupported.has(cfg.model))
+      return chooseArgs(tool, wanted, required, state, signal);
     let r;
     try {
       r = await post({
@@ -1102,11 +1125,42 @@ function createDecider(cfg) {
     } catch (e) {
       if (signal?.aborted)
         throw e;
-      if (/\b400\b/.test(String(e?.message)))
-        unsupported.add(cfg.model);
-      return null;
+      if (!/\b400\b/.test(String(e?.message)))
+        return null;
+      unsupported.add(cfg.model);
+      return chooseArgs(tool, wanted, required, state, signal);
     }
     return argsFromAnswers(wanted, required, r.answers);
+  }
+  async function chooseArgs(tool, wanted, required, state, signal) {
+    const named = namedThings(state.objective);
+    const unused = notYetUsed(state.objective, state.history || []);
+    const things = unused.length ? unused : named;
+    const strings = wanted.filter(([k, v]) => v?.type === "string" && !isEnum(v) && NAMED_ARG.test(k));
+    if (!things.length || !strings.length || cfg.extract === false)
+      return null;
+    const questions = Object.fromEntries(strings.map(([k]) => [
+      k,
+      {
+        type: "choice",
+        instructions: `${k} for ${tool.function.name}: which of these does the request mean? "${clip3(state.objective, 400)}"`,
+        criteria: { ...Object.fromEntries(things.map((t) => [t, t])), "(none of these)": "the request does not say" }
+      }
+    ]));
+    let r;
+    try {
+      r = await post({
+        model: cfg.model,
+        state: JSON.stringify({ request: state.objective, capability: tool.function.name }),
+        questions
+      }, signal);
+    } catch (e) {
+      if (signal?.aborted)
+        throw e;
+      return null;
+    }
+    const answers = Object.fromEntries(Object.entries(r.answers || {}).map(([k, a]) => [k, a?.choice === "(none of these)" ? null : a]));
+    return argsFromAnswers(strings, new Set([...required, ...strings.map(([k]) => k)]), answers);
   }
   async function decide(state, tools, signal, readsOnly = (_name) => false) {
     const offered = shortlist(tools, state.objective, state.history, 24, state.pinned);
@@ -2354,6 +2408,7 @@ function thinking(st, emit, piece) {
 var EMERGENCY = "emergency fallback: the decision model is not answering";
 var MAX_ROUNDS = 3;
 var SAME_LIMIT = 4;
+var PLAN_MIN_CHARS = 200;
 var MAX_CONSULTS = 3;
 var clip8 = (s, n) => String(s).length > n ? `${String(s).slice(0, n - 1)}\u2026` : String(s);
 var secs = (ms) => ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(ms < 1e4 ? 1 : 0)} s`;
@@ -2730,7 +2785,7 @@ ${lines.map((l) => `- ${l}`).join(`
     if (out)
       return { end: true, value: stopAt(st, provider, messages, history.slice(before), out) };
     await st.compact?.(messages);
-    const canPlan = !run.planned && run.depth < LIMITS.depth && st.planBook.nodes + 2 <= LIMITS.nodes;
+    const canPlan = !run.planned && run.depth < LIMITS.depth && st.planBook.nodes + 2 <= LIMITS.nodes && run.objective.length >= PLAN_MIN_CHARS;
     const state = {
       objective: run.objective,
       conversation: run.conversation,
@@ -2743,8 +2798,9 @@ ${lines.map((l) => `- ${l}`).join(`
       rerouted: history.length === run.reroutedAt,
       checklist: planNote(st.planList)
     };
-    const first = await decideStep(st, decider, state, tools);
-    const looked = first && await lookAgain(st, decider, state, tools, first);
+    const choices = tools.filter((t) => t.function.name !== "plan_update");
+    const first = await decideStep(st, decider, state, choices);
+    const looked = first && await lookAgain(st, decider, state, choices, first);
     if (!looked)
       return { end: true, value: fallback(run) };
     return dispatch(run, looked, step);
@@ -2754,6 +2810,14 @@ ${lines.map((l) => `- ${l}`).join(`
       return reroute(run, d, showDecision);
     if (d.op === "plan")
       return planStep(run, d);
+    const left = d.op === "answer" && !run.st.quiet && run.history.length > run.before && (run.consults || 0) < MAX_CONSULTS ? notYetUsed(run.objective, run.history.slice(run.before)) : [];
+    if (left.length)
+      return consultStep(run, {
+        ...d,
+        op: "defer",
+        why: `the request also names ${left.join(", ")}, which no step has used`,
+        candidates: []
+      });
     if (d.op === "defer" && (run.consults || 0) < MAX_CONSULTS)
       return consultStep(run, d);
     if (d.op !== "call")
@@ -4321,7 +4385,7 @@ function createDaemonLink({ store, fetchImpl = (url, init = undefined) => fetch(
       }
     },
     async call(name, args = {}, onBehalfOf = "") {
-      const r = await mcp("tools/call", { name, arguments: args }, onBehalfOf ? { "x-zod-on-behalf": onBehalfOf } : {});
+      const r = await mcp("tools/call", { name, arguments: args }, { "x-zod-hub": "1", ...onBehalfOf ? { "x-zod-on-behalf": onBehalfOf } : {} });
       const content = r?.content || [];
       const text = content.filter((c) => c.type === "text").map((c) => c.text).join(`
 `);

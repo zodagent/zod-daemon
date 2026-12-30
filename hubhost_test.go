@@ -227,3 +227,22 @@ func TestListenModeAnswersTheOwnersChatFromAnMCPClient(t *testing.T) {
 		t.Fatalf("stop: %v", st)
 	}
 }
+
+func TestHubOwnCallsAreNeverAnsweredWithNotSentAgain(t *testing.T) {
+	d, _ := testDaemon(t)
+	f := filepath.Join(t.TempDir(), "n.txt")
+	_ = os.WriteFile(f, []byte("same words"), 0o600)
+	read := func(c caller) string {
+		res := d.callTool(withCaller(context.Background(), c), "fs_read", map[string]any{"path": f})
+		return res["content"].([]any)[0].(map[string]any)["text"].(string)
+	}
+	client := caller{session: "mcp-z", name: "claude-code"}
+	read(client)
+	if !strings.Contains(read(client), "unchanged") {
+		t.Fatal("a client that read the file a moment ago is told it is unchanged (the saving layer)")
+	}
+	hub := caller{session: "mcp-z", name: "claude-code", hub: true}
+	if txt := read(hub); strings.Contains(txt, "unchanged") || !strings.Contains(txt, "same words") {
+		t.Fatalf("the hub's own call has not seen the earlier read and must get the content: %s", txt)
+	}
+}
