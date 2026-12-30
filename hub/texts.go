@@ -23,6 +23,7 @@ type textSet struct {
 	Questions      map[string]map[string]any `json:"questions"`
 	AskWithScreen  string                    `json:"askWithScreen"`
 	Gate           map[string]any            `json:"gate"`
+	Colours        [][]string                `json:"colours"`
 	ZodTools       []map[string]any          `json:"zodTools"`
 	RoutineTools   []map[string]any          `json:"routineTools"`
 	SettingKeys    map[string]map[string]any `json:"settingKeys"`

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -447,6 +448,10 @@ func (h *Hub) Handle(ctx context.Context, r Request) Reply {
 	case "/api/i18n":
 		h.Refresh()
 		return jsonReply(h.i18n(ctx, method, r.Search, r.Body))
+	case "/api/colors":
+		return jsonReply(h.colors(ctx, r.Search))
+	case "/api/ui":
+		return jsonReply(map[string]any{"ok": false, "error": "components made from words are not in the daemon's hub yet"})
 	case "/api/updater/status":
 		return jsonReply(h.updaterStatus())
 	case "/api/updater/check":
@@ -549,6 +554,9 @@ func (h *Hub) models(ctx context.Context, search string) Reply {
 	h.Refresh()
 	q, _ := url.ParseQuery(strings.TrimPrefix(search, "?"))
 	decision := q.Get("for") == "decision"
+	if q.Get("for") == "benchmark" {
+		return jsonReply(map[string]any{"ok": false, "error": "the model benchmark is not in the daemon's hub yet"})
+	}
 	all, err := h.providerModels(ctx, decision)
 	if err != nil {
 		return jsonReply(map[string]any{"ok": false, "error": err.Error(), "models": []string{}})
@@ -556,7 +564,26 @@ func (h *Hub) models(ctx context.Context, search string) Reply {
 	if all == nil {
 		all = []string{}
 	}
-	return jsonReply(map[string]any{"ok": true, "models": all})
+	if !decision {
+		return jsonReply(map[string]any{"ok": true, "models": all})
+	}
+	cfg := providerOf(h.Settings(), h.key("llmApiKey"))
+	if d := decisionOf(h.Settings(), h.key); d != nil {
+		cfg = *d
+	}
+	ids := h.decisionIds(ctx, cfg.Base) // the decision models of that address come first
+	own := []string{}
+	for id := range ids {
+		own = append(own, id)
+	}
+	sort.Strings(own)
+	list := append([]string(nil), own...)
+	for _, id := range all {
+		if !ids[id] {
+			list = append(list, id)
+		}
+	}
+	return jsonReply(map[string]any{"ok": true, "models": list, "decisions": len(own)})
 }
 
 // Step is the step API and listen mode for a third party: op is start, next, stop or listen. The caller (its MCP session and client name) is set by the daemon, never by the request.

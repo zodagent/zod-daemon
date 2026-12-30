@@ -152,3 +152,33 @@ func TestI18nTranslatesOnlyWhatIsMissing(t *testing.T) {
 		t.Fatal("not kept")
 	}
 }
+
+// The splash's colours: the decision model's shares become stripes that add up to one, only colours on the list are kept, and the roles come from its choices.
+func TestColoursFromTheDecisionModel(t *testing.T) {
+	s := &scripted{decide: func(n int, qs map[string]any, state string) map[string]any {
+		return map[string]any{
+			"colour": map[string]any{"type": "choice", "choice": "red", "probabilities": map[string]any{"red": 0.6, "crimson": 0.2, "not-a-colour": 0.2}},
+			"mode":   map[string]any{"type": "choice", "choice": "light"},
+			"main":   map[string]any{"type": "choice", "choice": "red"},
+			"second": map[string]any{"type": "choice", "choice": "made-up"},
+			"accent": map[string]any{"type": "choice", "choice": "crimson"},
+		}
+	}}
+	h, _, _ := harness(t, s, map[string]any{"decisionModel": "jev", "decisionApi": "decisions"})
+	r := h.Handle(context.Background(), Request{Method: "GET", Path: "/api/colors", Search: "?words=sunset"})
+	m := r.JSON.(map[string]any)
+	if m["ok"] != true || m["mode"] != "light" {
+		t.Fatalf("%v", m)
+	}
+	st := m["stripes"].([]stripe)
+	if len(st) != 2 || st[0].Name != "red" || st[0].P < 0.74 || st[0].P > 0.76 {
+		t.Fatalf("%v", st)
+	}
+	roles := m["roles"].(map[string]any)
+	if roles["second"] != "" || roles["accent"] != "crimson" {
+		t.Fatalf("%v", roles)
+	}
+	if bad := h.Handle(context.Background(), Request{Method: "GET", Path: "/api/colors"}); bad.JSON.(map[string]any)["ok"] != false {
+		t.Fatal("no words asked for")
+	}
+}

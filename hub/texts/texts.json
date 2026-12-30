@@ -109,6 +109,133 @@
    }
   }
  },
+ "colours": [
+  [
+   "red",
+   "#d6281c",
+   "red: danger, heat, passion, blood, fire engines"
+  ],
+  [
+   "crimson",
+   "#a8132e",
+   "crimson: deep dark red, velvet, wine, drama"
+  ],
+  [
+   "orange",
+   "#f07a14",
+   "orange: warm, sunset, citrus, energy, autumn"
+  ],
+  [
+   "amber",
+   "#f2a81d",
+   "amber: golden warm light, honey, lanterns"
+  ],
+  [
+   "yellow",
+   "#f4d21a",
+   "yellow: bright, sunny, cheerful, caution, neon signs"
+  ],
+  [
+   "lime",
+   "#a6d81e",
+   "lime: sharp fresh acid green-yellow"
+  ],
+  [
+   "green",
+   "#2faa3b",
+   "green: nature, grass, leaves, growth"
+  ],
+  [
+   "emerald",
+   "#12b886",
+   "emerald: rich jewel green, lush, tropical"
+  ],
+  [
+   "teal",
+   "#14a8a0",
+   "teal: calm blue-green, lagoons, retro, ocean"
+  ],
+  [
+   "cyan",
+   "#18c6e0",
+   "cyan: electric aqua, cool, digital, ice"
+  ],
+  [
+   "sky",
+   "#6bb7f2",
+   "sky: light blue, open air, soft day"
+  ],
+  [
+   "blue",
+   "#2c6fe0",
+   "blue: sea, calm, trust, night, cool"
+  ],
+  [
+   "navy",
+   "#1a2c6b",
+   "navy: deep dark blue, midnight, formal"
+  ],
+  [
+   "indigo",
+   "#4b34c6",
+   "indigo: deep blue-violet, twilight, dusk"
+  ],
+  [
+   "purple",
+   "#8a35c9",
+   "purple: royal, mystic, galaxy, dusk"
+  ],
+  [
+   "violet",
+   "#b06af0",
+   "violet: soft purple, lavender, dreamy"
+  ],
+  [
+   "magenta",
+   "#d41fa6",
+   "magenta: loud pink-purple, neon, electric"
+  ],
+  [
+   "pink",
+   "#f46fbd",
+   "pink: playful, soft, candy, neon pink, blossom"
+  ],
+  [
+   "rose",
+   "#ee6a86",
+   "rose: warm romantic pink-red, petals"
+  ],
+  [
+   "brown",
+   "#7a4a2a",
+   "brown: earth, wood, coffee, leather"
+  ],
+  [
+   "sand",
+   "#d8c08a",
+   "sand: pale warm beige, desert, paper, cream"
+  ],
+  [
+   "olive",
+   "#7d8a2e",
+   "olive: muted yellow-green, army, moss"
+  ],
+  [
+   "white",
+   "#f6f5f1",
+   "white: clean, bright, snow, paper, light"
+  ],
+  [
+   "grey",
+   "#8a8d93",
+   "grey: neutral, concrete, fog, steel, quiet"
+  ],
+  [
+   "black",
+   "#0a0a0b",
+   "black: night, ink, void, shadow, dark"
+  ]
+ ],
  "zodTools": [
   {
    "type": "function",
