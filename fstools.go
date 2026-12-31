@@ -230,7 +230,10 @@ func fsWrite(_ *Daemon, _ context.Context, a map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	content := argStr(a, "content")
+	content, given := a["content"].(string)
+	if !given { // left out is not the same as empty: writing it anyway would wipe the file that is there and call it done
+		return nil, errors.New("no content was given, so nothing was written: send the text of the file as content (an empty string makes an empty file)")
+	}
 	data := []byte(content)
 	if argStr(a, "encoding") == "base64" {
 		if data, err = base64.StdEncoding.DecodeString(content); err != nil {

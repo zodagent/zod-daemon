@@ -45,6 +45,29 @@ func contains(l []string, s string) bool {
 	return false
 }
 
+// A write that came without its content is refused and leaves the file as it was; an empty string is a real, empty file.
+func TestWriteWithoutContentKeepsTheFile(t *testing.T) {
+	d := &Daemon{}
+	p := filepath.Join(t.TempDir(), "notes.md")
+	if err := os.WriteFile(p, []byte("keep me"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []map[string]any{{"path": p}, {"path": p, "content": nil}} {
+		if _, err := fsWrite(d, context.Background(), a); err == nil {
+			t.Fatalf("a write with no content was taken: %v", a)
+		}
+	}
+	if b, _ := os.ReadFile(p); string(b) != "keep me" {
+		t.Fatalf("the file was changed: %q", b)
+	}
+	if _, err := fsWrite(d, context.Background(), map[string]any{"path": p, "content": ""}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(p); len(b) != 0 {
+		t.Fatalf("not emptied: %q", b)
+	}
+}
+
 func TestFileTools(t *testing.T) {
 	d := localDaemon(t)
 	dir := t.TempDir()

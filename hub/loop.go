@@ -298,6 +298,9 @@ func (r *run) plain(why string, b *budget, from int) error {
 			names = append(names, c.Name)
 		}
 		r.decision(fmt.Sprintf("Chose %s (%s)", strings.Join(names, ", "), why), true, 0, "")
+		for i := range calls {
+			calls[i] = r.withContent(calls[i])
+		}
 		tc := []any{}
 		for _, c := range calls {
 			tc = append(tc, map[string]any{"id": c.ID, "type": "function", "function": map[string]any{"name": c.Name, "arguments": orDefault(c.Args, "{}")}})
@@ -611,13 +614,14 @@ func labelID(l string) string { return reNonWord.ReplaceAllString(l, "") }
 
 // took runs the calls of a step and keeps what they returned for the part's result.
 func (r *run) took(ls *loopState, calls []ToolCall) {
-	for _, c := range calls {
+	r.messages = ls.messages
+	for i, c := range calls {
 		if c.Name == "memory_recall" {
 			ls.recalled = true
 		}
+		calls[i] = r.withContent(c)
 	}
 	// one cycle's tool calls, side by side (the looking ones need no approval)
-	r.messages = ls.messages
 	tc := []any{}
 	for _, c := range calls {
 		tc = append(tc, map[string]any{"id": c.ID, "type": "function", "function": map[string]any{"name": c.Name, "arguments": c.Args}})
@@ -693,7 +697,7 @@ func (r *run) writeArgs(messages []Message, tool ToolDef, known map[string]any, 
 		}
 		set += " "
 	}
-	ask := append(append([]Message(nil), messages...), Message{"role": "system", "content": set + theTexts().ArgRule})
+	ask := append(append([]Message(nil), messages...), Message{"role": "system", "content": set + theTexts().ArgRule + contentRule(tool.Name)})
 	calls, _, err := r.askChat(ask, []ToolDef{tool}, tool.Name, "Writing the arguments of "+tool.Name, true)
 	if err != nil {
 		return nil
@@ -710,7 +714,7 @@ func (r *run) writeArgs(messages []Message, tool ToolDef, known map[string]any, 
 	return map[string]any{}
 }
 
-var filled = map[string][]string{"chat_manage": {"id"}, "zod_open": {"chat"}}
+var filled = map[string][]string{"chat_manage": {"id"}, "zod_open": {"chat"}, "fs_write": {"content"}} // (the text of a file is Zod's to write: withContent fills it)
 
 // unsaid are the names of the arguments written as null (not given): a value the person never gave must be asked for, not made up.
 func unsaid(args map[string]any, tool string) []string {
