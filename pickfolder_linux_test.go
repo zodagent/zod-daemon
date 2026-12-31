@@ -87,6 +87,15 @@ func TestPickFolderThroughTheDesktopPortal(t *testing.T) {
 	if o["directory"].Value() != true || string(o["current_folder"].Value().([]byte)) != start+"\x00" {
 		t.Fatalf("options: %v", o)
 	}
+	file := filepath.Join(want, "news.md")
+	_ = os.WriteFile(file, nil, 0o600)
+	f.next <- portalAnswer{uri: "file://" + strings.ReplaceAll(strings.ReplaceAll(file, " ", "%20"), "é", "%C3%A9")}
+	if got, err := pickFiles(context.Background(), "", start); err != nil || len(got) != 1 || got[0] != file {
+		t.Fatalf("a file: %q, %v", got, err)
+	}
+	if o := <-f.opts; o["directory"].Value() != false || o["multiple"].Value() != true {
+		t.Fatalf("file options: %v", o)
+	}
 	f.next <- portalAnswer{code: 1} // the person closed it
 	if got, err := pickFolder(context.Background(), "", ""); got != "" || err != nil {
 		t.Fatalf("closed: %q, %v", got, err)
@@ -112,6 +121,13 @@ func TestPickFolderFallsBackToADialogProgram(t *testing.T) {
 	write("exit 1")
 	if got, err := pickFolder(context.Background(), "", ""); err != nil || got != "" {
 		t.Fatalf("closed: %q, %v", got, err)
+	}
+	one, two := filepath.Join(want, "a b.md"), filepath.Join(want, "c.md")
+	_ = os.WriteFile(one, nil, 0o600)
+	_ = os.WriteFile(two, nil, 0o600)
+	write("printf '%s\\n%s\\n' '" + one + "' '" + two + "'")
+	if got, err := pickFiles(context.Background(), "", ""); err != nil || len(got) != 2 || got[0] != one || got[1] != two {
+		t.Fatalf("files: %q, %v", got, err)
 	}
 	pickFolderMu.Lock()
 	defer pickFolderMu.Unlock()

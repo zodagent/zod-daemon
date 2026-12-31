@@ -174,6 +174,9 @@ func (r *run) useTool(call ToolCall) string {
 	if p := str(args["path"]); bad != "" && truthy(r.settings["yolo"]) && lookFiles[call.Name] && (reAbs.MatchString(p) || strings.HasPrefix(p, "~")) {
 		scoped, bad = args, "" // Auto mode: looking at a place named in full is not held to the folder; writing, moving and deleting are
 	}
+	if bad != "" && lookFiles[call.Name] && underAttached(r.attached, str(args["path"])) {
+		scoped, bad = args, "" // the person attached it, so it may be read where it is, in any mode
+	}
 	if bad != "" {
 		return end(false, bad, nil)
 	}

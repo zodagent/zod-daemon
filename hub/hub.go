@@ -62,8 +62,9 @@ type Options struct {
 	Version      string
 	Build        string
 	Origin       string
-	Notify       func(title, body string)                                       // a desktop notification, best effort
-	PickFolder   func(ctx context.Context, title, start string) (string, error) // the system's own folder window; "" when the person closed it
+	Notify       func(title, body string)                                         // a desktop notification, best effort
+	PickFolder   func(ctx context.Context, title, start string) (string, error)   // the system's own folder window; "" when the person closed it
+	PickFiles    func(ctx context.Context, title, start string) ([]string, error) // the same window for files, one or more
 	Sessions     SessionSource
 	Link         Link          // the daemon's tools, in process
 	ApprovalWait time.Duration // how long a question waits for the person (two minutes when 0)
@@ -451,6 +452,14 @@ func (h *Hub) Handle(ctx context.Context, r Request) Reply {
 			return jsonReply(map[string]any{"ok": false, "error": "not found"}, 404)
 		}
 		return jsonReply(h.pickFolder(ctx, body))
+	case "/api/workspace/pick-files":
+		if method != "POST" {
+			return jsonReply(map[string]any{"ok": false, "error": "not found"}, 404)
+		}
+		return jsonReply(h.pickFiles(ctx, body))
+	case "/api/workspace/picture":
+		q, _ := url.ParseQuery(strings.TrimPrefix(r.Search, "?"))
+		return h.picture(ctx, q.Get("path"))
 	case "/api/terminal", "/api/terminal/stop":
 		return jsonReply(h.terminal(ctx, path, body))
 	case "/api/schedules/op":

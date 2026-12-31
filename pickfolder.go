@@ -20,31 +20,59 @@ const pickFolderWait = 10 * time.Minute // the person may take their time; a for
 
 var pickFolderMu sync.Mutex // one window at a time
 
-var errNoFolderDialog = errors.New("this computer could not open a folder window (is the daemon running inside a desktop session?)")
+var errNoFolderDialog = errors.New("this computer could not open a file or folder window (is the daemon running inside a desktop session?)")
 
 // pickFolder opens the window at `start` (the home folder when it is empty or gone) and waits for the person. "" with no error means they closed it without choosing.
 func pickFolder(ctx context.Context, title, start string) (string, error) {
+	l, err := pickPaths(ctx, orText(title, "Choose a folder"), start, false)
+	if err != nil || len(l) == 0 {
+		return "", err
+	}
+	return l[0], nil
+}
+
+// pickFiles is the same window for files, one or more: the Zod app attaches them by path, so nothing is copied or uploaded. None with no error means it was closed.
+func pickFiles(ctx context.Context, title, start string) ([]string, error) {
+	return pickPaths(ctx, orText(title, "Choose files"), start, true)
+}
+
+func orText(s, or string) string {
+	if strings.TrimSpace(s) == "" {
+		return or
+	}
+	return s
+}
+
+func pickPaths(ctx context.Context, title, start string, files bool) ([]string, error) {
+	kind := "folder"
+	if files {
+		kind = "file"
+	}
 	if !pickFolderMu.TryLock() {
-		return "", errors.New("a folder window is already open: look for it behind your other windows")
+		return nil, errors.New("a file or folder window is already open: look for it behind your other windows")
 	}
 	defer pickFolderMu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, pickFolderWait)
 	defer cancel()
-	if strings.TrimSpace(title) == "" {
-		title = "Choose a folder"
-	}
-	p, err := folderDialog(ctx, clipLabel(title), pickStart(start))
+	got, err := pathDialog(ctx, clipLabel(title), pickStart(start), files)
 	if ctx.Err() != nil {
-		return "", errors.New("the folder window was closed because nothing was chosen in time")
+		return nil, fmt.Errorf("the %s window was closed because nothing was chosen in time", kind)
 	}
-	if err != nil || p == "" {
-		return "", err
+	if err != nil {
+		return nil, err
 	}
-	p = filepath.Clean(p)
-	if fi, err := os.Stat(p); err != nil || !fi.IsDir() {
-		return "", fmt.Errorf("%s is not a folder this computer can open", p)
+	var out []string
+	for _, p := range got {
+		if p == "" {
+			continue
+		}
+		p = filepath.Clean(p)
+		if fi, err := os.Stat(p); err != nil || fi.IsDir() == files {
+			return nil, fmt.Errorf("%s is not a %s this computer can open", p, kind)
+		}
+		out = append(out, p)
 	}
-	return p, nil
+	return out, nil
 }
 
 // pickStart is the folder the window opens at.
@@ -58,17 +86,17 @@ func pickStart(start string) string {
 	return home
 }
 
-// dialogOutput runs a dialog program and gives what it printed, without the line end. `cancelled` tells from the exit code and the error text that the person closed it.
-func dialogOutput(c *exec.Cmd, cancelled func(code int, stderr string) bool) (string, error) {
+// dialogOutput runs a dialog program and gives the paths it printed, one a line. `cancelled` tells from the exit code and the error text that the person closed it.
+func dialogOutput(c *exec.Cmd, cancelled func(code int, stderr string) bool) ([]string, error) {
 	var out, bad bytes.Buffer
 	c.Stdout, c.Stderr = &out, &bad
 	err := c.Run()
 	if err == nil {
-		return strings.TrimRight(out.String(), "\r\n"), nil
+		return strings.Split(strings.ReplaceAll(strings.TrimRight(out.String(), "\r\n"), "\r\n", "\n"), "\n"), nil
 	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && cancelled(exit.ExitCode(), bad.String()) {
-		return "", nil
+		return nil, nil
 	}
-	return "", fmt.Errorf("the folder window failed: %v %s", err, clipLabel(strings.TrimSpace(bad.String())))
+	return nil, fmt.Errorf("the window failed: %v %s", err, clipLabel(strings.TrimSpace(bad.String())))
 }

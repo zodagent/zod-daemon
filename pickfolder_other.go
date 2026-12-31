@@ -4,4 +4,6 @@ package main
 
 import "context"
 
-func folderDialog(context.Context, string, string) (string, error) { return "", errNoFolderDialog }
+func pathDialog(context.Context, string, string, bool) ([]string, error) {
+	return nil, errNoFolderDialog
+}

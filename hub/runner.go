@@ -175,6 +175,7 @@ type run struct {
 	id, mid  string
 	ex       runExtra
 	settings map[string]any
+	attached []string // files and folders the person attached by path: they may be read wherever they are
 	provider Provider
 	model    ChatModel
 	decider  *Decider
@@ -370,7 +371,7 @@ func isDefaultTitle(t string) bool {
 }
 
 func titleFromPrompt(p string) string {
-	t := strings.TrimSpace(reSpace.ReplaceAllString(p, " "))
+	t := strings.TrimSpace(reSpace.ReplaceAllString(saidWords(p), " "))
 	if t == "" {
 		return "New chat"
 	}
@@ -407,6 +408,7 @@ func (r *run) execute(prompt string) {
 	r.emit(map[string]any{"kind": "user_msg", "msg": user})
 	chat.Messages = append(chat.Messages, user)
 	r.save(chat)
+	r.attached = attachedPaths(chat.Messages)
 
 	r.model = ex.writer // a caller or a listening client writes the words, else the configured model does
 	if r.model == nil && !ex.sub {
@@ -454,7 +456,7 @@ func (r *run) execute(prompt string) {
 	if mentionCtx != "" && len(talk) > 0 && talk[len(talk)-1]["role"] == "user" {
 		talk[len(talk)-1]["content"] = str(talk[len(talk)-1]["content"]) + "\n\n" + mentionCtx
 	}
-	r.messages = []Message{{"role": "system", "content": r.systemPrompt() + screenNote(ex.ui)}}
+	r.messages = []Message{{"role": "system", "content": r.systemPrompt() + attachedNote(r.attached) + screenNote(ex.ui)}}
 	r.messages = append(r.messages, talk...)
 	r.compact(true)
 
@@ -464,7 +466,7 @@ func (r *run) execute(prompt string) {
 		chat.Messages = append(chat.Messages, Message{"mid": rid("a"), "role": "assistant", "text": callerNote(ex.caller, r), "time": clock(), "senderId": "assistant", "senderName": "Zod"})
 	}
 	if ex.caller == nil && !ex.sub {
-		if n := finishedNote(chat, prompt, r.id); n != nil {
+		if n := finishedNote(chat, saidWords(prompt), r.id); n != nil {
 			h.notes.Add(n)
 		}
 	}

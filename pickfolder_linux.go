@@ -13,31 +13,39 @@ import (
 	"github.com/godbus/dbus/v5"
 )
 
-// folderDialog asks the desktop portal (GNOME, KDE and the rest show their own window), and a dialog program when there is no portal.
-func folderDialog(ctx context.Context, title, start string) (string, error) {
-	p, err := portalFolder(ctx, title, start)
+// pathDialog asks the desktop portal (GNOME, KDE and the rest show their own window), and a dialog program when there is no portal.
+func pathDialog(ctx context.Context, title, start string, files bool) ([]string, error) {
+	p, err := portalPaths(ctx, title, start, files)
 	if err == nil || ctx.Err() != nil {
 		return p, err
 	}
 	closed := func(code int, stderr string) bool { return code == 1 && !strings.Contains(stderr, "display") }
 	if exe, e := exec.LookPath("zenity"); e == nil {
-		c := exec.CommandContext(ctx, exe, "--file-selection", "--directory", "--title="+title, "--filename="+strings.TrimRight(start, "/")+"/")
+		how := []string{"--directory"}
+		if files {
+			how = []string{"--multiple", "--separator=\n"}
+		}
+		c := exec.CommandContext(ctx, exe, append([]string{"--file-selection", "--title=" + title, "--filename=" + strings.TrimRight(start, "/") + "/"}, how...)...)
 		setupCmd(c)
 		return dialogOutput(c, closed)
 	}
 	if exe, e := exec.LookPath("kdialog"); e == nil {
-		c := exec.CommandContext(ctx, exe, "--title", title, "--getexistingdirectory", start)
+		how := []string{"--getexistingdirectory", start}
+		if files {
+			how = []string{"--multiple", "--separate-output", "--getopenfilename", start}
+		}
+		c := exec.CommandContext(ctx, exe, append([]string{"--title", title}, how...)...)
 		setupCmd(c)
 		return dialogOutput(c, closed)
 	}
-	return "", fmt.Errorf("%w: %v", errNoFolderDialog, err)
+	return nil, fmt.Errorf("%w: %v", errNoFolderDialog, err)
 }
 
-// portalFolder is org.freedesktop.portal.FileChooser.OpenFile for one folder. "" when the person closed the window.
-func portalFolder(ctx context.Context, title, start string) (string, error) {
+// portalPaths is org.freedesktop.portal.FileChooser.OpenFile for one folder, or for files. None when the person closed the window.
+func portalPaths(ctx context.Context, title, start string, files bool) ([]string, error) {
 	conn, err := dbus.ConnectSessionBus()
 	if err != nil {
-		return "", fmt.Errorf("no desktop session bus: %v", err)
+		return nil, fmt.Errorf("no desktop session bus: %v", err)
 	}
 	defer conn.Close()
 	const request = "org.freedesktop.portal.Request"
@@ -50,17 +58,18 @@ func portalFolder(ctx context.Context, title, start string) (string, error) {
 		return conn.AddMatchSignal(dbus.WithMatchObjectPath(p), dbus.WithMatchInterface(request), dbus.WithMatchMember("Response"))
 	}
 	if err := listen(path); err != nil {
-		return "", err
+		return nil, err
 	}
 	opts := map[string]dbus.Variant{
 		"handle_token":   dbus.MakeVariant(token),
-		"directory":      dbus.MakeVariant(true),
+		"directory":      dbus.MakeVariant(!files),
+		"multiple":       dbus.MakeVariant(files),
 		"current_folder": dbus.MakeVariant(append([]byte(start), 0)),
 	}
 	var handle dbus.ObjectPath
 	portal := conn.Object("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop")
 	if err := portal.CallWithContext(ctx, "org.freedesktop.portal.FileChooser.OpenFile", 0, "", title, opts).Store(&handle); err != nil {
-		return "", fmt.Errorf("the desktop portal has no folder window: %v", err)
+		return nil, fmt.Errorf("the desktop portal has no file window: %v", err)
 	}
 	if handle != path && handle != "" { // an old portal does not honour the token: listen on the path it gave
 		_ = listen(handle)
@@ -69,10 +78,10 @@ func portalFolder(ctx context.Context, title, start string) (string, error) {
 		select {
 		case <-ctx.Done():
 			_ = conn.Object("org.freedesktop.portal.Desktop", handle).Call(request+".Close", 0)
-			return "", ctx.Err()
+			return nil, ctx.Err()
 		case sig, ok := <-ch:
 			if !ok {
-				return "", errors.New("the desktop session bus went away")
+				return nil, errors.New("the desktop session bus went away")
 			}
 			if sig.Name != request+".Response" || sig.Path != path && sig.Path != handle || len(sig.Body) < 2 {
 				continue
@@ -82,19 +91,23 @@ func portalFolder(ctx context.Context, title, start string) (string, error) {
 			switch code {
 			case 0:
 			case 1:
-				return "", nil
+				return nil, nil
 			default:
-				return "", errors.New("the desktop ended the folder window")
+				return nil, errors.New("the desktop ended the window")
 			}
 			uris, _ := res["uris"].Value().([]string)
 			if len(uris) == 0 {
-				return "", errors.New("the desktop portal answered without a folder")
+				return nil, errors.New("the desktop portal answered without a path")
 			}
-			u, err := url.Parse(uris[0])
-			if err != nil || u.Scheme != "file" {
-				return "", fmt.Errorf("that folder is not on this computer (%s)", uris[0])
+			var paths []string
+			for _, uri := range uris {
+				u, err := url.Parse(uri)
+				if err != nil || u.Scheme != "file" {
+					return nil, fmt.Errorf("that is not on this computer (%s)", uri)
+				}
+				paths = append(paths, u.Path)
 			}
-			return u.Path, nil
+			return paths, nil
 		}
 	}
 }
