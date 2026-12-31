@@ -181,7 +181,7 @@ func flatten(messages []Message) []Message {
 			var calls []string
 			for _, c := range asList(m["tool_calls"]) {
 				f := asMap(asMap(c)["function"])
-				calls = append(calls, str(f["name"])+" "+clipRunes(str(f["arguments"]), 200))
+				calls = append(calls, str(f["name"])+" "+shownArgs(str(f["arguments"])))
 			}
 			out[i] = Message{"role": "assistant", "content": strings.TrimSpace(str(m["content"]) + "[called " + strings.Join(calls, "; ") + "]")}
 		default:
@@ -189,6 +189,14 @@ func flatten(messages []Message) []Message {
 		}
 	}
 	return out
+}
+
+// shownArgs is a call's arguments as the writing voice reads them: cut, and said to be cut, or it tells the person that the file it just wrote is incomplete.
+func shownArgs(args string) string {
+	if n := len([]rune(args)); n > 200 {
+		return clipRunes(args, 200) + fmt.Sprintf(" (shortened here only: all %d characters were sent)", n)
+	}
+	return args
 }
 
 // ── the budget: how long one run may go on ────────────────────────────────────────────────────────────────────────────────
@@ -348,6 +356,7 @@ type loopState struct {
 	planned            bool
 	messages           []Message
 	tabs               []tabRef          // the browser's tabs as last listed
+	files              []string          // the files last listed
 	seen               map[string]string // what each call (tool and arguments) returned last
 	rested             map[string]int    // tools that led nowhere, and the step from which they are offered again
 	unformed           int               // calls whose arguments nobody could write
@@ -382,7 +391,7 @@ func (r *run) decided(messages []Message, tools []ToolDef, depth int, b *budget)
 			return r.speak(messages, withEvidence(fmt.Sprintf("You stopped at the limit of %s. Say what was done and what is left, and that the person can tell you to go on.", over), ls.history[ls.before:]))
 		}
 		r.compact(false) // results pile up: what no longer fits is summarised before the next decision
-		st := DState{Objective: ls.objective, Conversation: ls.conversation, History: ls.history[ls.before:], Earlier: ls.history[:ls.before], Tabs: ls.tabs, Auto: r.auto(), Last: ls.last, Did: len(ls.history) > ls.before, Mode: ls.mode, Recalled: ls.recalled,
+		st := DState{Objective: ls.objective, Conversation: ls.conversation, History: ls.history[ls.before:], Earlier: ls.history[:ls.before], Tabs: ls.tabs, Files: ls.files, Auto: r.auto(), Last: ls.last, Did: len(ls.history) > ls.before, Mode: ls.mode, Recalled: ls.recalled,
 			Rerouted: len(ls.history) == ls.reroutedAt, Screen: r.screen, Pinned: r.pinned,
 			CanPlan:   !ls.planned && depth < planDepth && r.planBook.nodes+2 <= planNodes && len([]rune(ls.objective)) >= planMinChars,
 			Checklist: r.planList.note()}
@@ -562,6 +571,9 @@ func (r *run) dispatch(ls *loopState, d *Decision, step, depth int) (bool, strin
 			return r.consult(ls, &Decision{Op: "defer", Why: "the request also names " + strings.Join(left, ", ") + ", which no step has used"})
 		}
 	}
+	if d.Unfinished && r.auto() && ls.consults < maxConsults { // it would end with the job half done: the chat model takes the next step, or its words are the answer
+		return r.consult(ls, &Decision{Op: "defer", Unfinished: true, Why: "the job is not judged done yet", Scores: d.Scores, MS: d.MS, Candidates: d.Candidates})
+	}
 	if d.Op == "defer" && ls.consults < maxConsults {
 		return r.consult(ls, d)
 	}
@@ -624,7 +636,11 @@ func (r *run) consult(ls *loopState, d *Decision) (bool, string, error) {
 	if r.decider != nil {
 		offer = r.decider.shortlist(offer, said(DState{Objective: ls.objective, Conversation: ls.conversation}), ls.history[ls.before:], shortN, append(append([]string(nil), r.pinned...), d.Candidates...))
 	}
-	calls, words, err := r.askChat(ls.messages, offer, "", "Consulting the chat model for one step", false)
+	ask := ls.messages
+	if d.Unfinished {
+		ask = append(append([]Message(nil), ask...), Message{"role": "system", "content": unfinished})
+	}
+	calls, words, err := r.askChat(ask, offer, "", "Consulting the chat model for one step", false)
 	if err != nil {
 		return true, "", err
 	}
@@ -673,6 +689,9 @@ func (r *run) took(ls *loopState, calls []ToolCall) {
 		ok := !strings.HasPrefix(outs[i], "Error: ")
 		if ok && c.Name == "browser_tabs" {
 			ls.tabs = tabsIn(outs[i])
+		}
+		if ok && c.Name == "fs_list" {
+			ls.files = filesIn(outs[i])
 		}
 		if was, again := ls.seen[c.Name+c.Args]; again && was == outs[i] || !ok && ls.lastTool == c.Name && ls.last != nil && !ls.last.OK {
 			ls.rest(c.Name) // the same call with the same answer, or a second failure in a row: something else is next

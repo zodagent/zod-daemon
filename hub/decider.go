@@ -88,6 +88,7 @@ type DState struct {
 	Checklist    string
 	Earlier      []Step   // what the turns before this one did: background, never this run's own steps
 	Tabs         []tabRef // the browser's tabs as last listed in this run
+	Files        []string // the files last listed in this run, by path
 	Auto         bool     // nobody is to be asked
 }
 
@@ -104,6 +105,7 @@ type Decision struct {
 	Candidates []string
 	Stuck      bool
 	Injected   bool
+	Unfinished bool // it chose to end, though it judges the job itself not done yet
 	MS         int64
 }
 
@@ -492,6 +494,9 @@ func (d *Decider) Decide(ctx context.Context, st DState, tools []ToolDef, readsO
 	}
 	out := d.choose(ctx, ans, st, offered, readsOnly)
 	if out != nil {
+		if v := typed(ans, "done", "noul"); v != nil && (st.Did && out.Op == "answer" && !out.Stuck && !out.Injected) {
+			out.Unfinished = v.Noul < 0.5
+		}
 		out.Scores = scoreText(ans)
 		if n := d.takeNote(); n != "" {
 			if out.Scores != "" {
@@ -596,6 +601,7 @@ func (d *Decider) alongside(a *answer, readsOnly func(string) bool) []string {
 var (
 	notExtracted = map[string]bool{"code": true, "content": true, "script": true, "body": true, "text": true}
 	reNamedArg   = regexp.MustCompile(`(?i)(path|file|dir|directory|folder|url|uri|link|href|src|source|dest|destination|target|query)$`)
+	reFileArg    = regexp.MustCompile(`(?i)(path|file|src|source|dest|destination|from|to)$`)
 	kinds        = map[string]string{"string": "extract_text", "number": "extract_number", "integer": "extract_number"}
 )
 
@@ -777,13 +783,28 @@ func (d *Decider) chooseArgs(ctx context.Context, tool ToolDef, wanted []prop, r
 	if len(things) == 0 {
 		things = namedThings(st.Objective)
 	}
+	if required["path"] && takesFile[tool.Name] {
+		if f := fileNamed(st.Objective, st.Files, st.History); f != "" { // the request names one of the files just listed: nothing to ask
+			return &argRead{args: map[string]any{"path": f}}
+		}
+		things = append(things, st.Files...)
+	}
 	const none = "(none of these)"
 	qs, req, asked := map[string]any{}, map[string]bool{}, []prop{}
 	for k := range required {
 		req[k] = true
 	}
 	about := fmt.Sprintf("%s (%s)", tool.Name, clip(tool.Description, 300))
+	all := things
 	for _, p := range wanted {
+		if things = all; tool.Name == "fs_list" || !reFileArg.MatchString(p.name) { // a file named without its folder is neither a folder nor an address
+			things = nil
+			for _, t := range all {
+				if t != reFileName.FindString(t) {
+					things = append(things, t)
+				}
+			}
+		}
 		crit := map[string]any{}
 		ask := "%s for %s: which of these does the request mean? %q"
 		switch {
@@ -929,7 +950,9 @@ var (
 	reURL    = regexp.MustCompile(`https?://[^\s"'<>)\]]+`)
 	rePath   = regexp.MustCompile("(?:^|[\\s(\"'`])((?:~|\\.{1,2})?/[\\w.~@%+-][\\w.~@%+/-]*)")
 	reQuoted = regexp.MustCompile("\"([^\"\n]{2,120})\"|'([^'\n]{2,120})'|`([^`\n]{2,120})`")
-	reTidy   = regexp.MustCompile(`[.,;:!?)]+$`)
+	// a file named without its folder: only endings that are surely files (example.com is not one)
+	reFileName = regexp.MustCompile(`(?i)\b[\w][\w-]*(?:\.[\w-]+)*\.(?:md|txt|log|json|jsonl|csv|tsv|pdf|docx?|xlsx?|pptx?|html?|css|jsx?|tsx?|mjs|py|go|rs|java|c|cpp|h|sh|ya?ml|toml|ini|xml|sql|png|jpe?g|gif|webp|svg|mp3|mp4|zip)\b`)
+	reTidy     = regexp.MustCompile(`[.,;:!?)]+$`)
 )
 
 // namedThings are the addresses, paths and quoted pieces of a request, in the order they appear (at most eight, each once).
@@ -938,12 +961,14 @@ func namedThings(text string) []string {
 	rest := reURL.ReplaceAllString(text, " ")
 	var all []string
 	all = append(all, urls...)
+	bare := reFileName.FindAllString(rePath.ReplaceAllString(rest, " "), -1)
 	for _, m := range rePath.FindAllStringSubmatch(rest, -1) {
 		all = append(all, m[1])
 	}
 	for _, m := range reQuoted.FindAllStringSubmatch(text, -1) {
 		all = append(all, orDefault(orDefault(m[1], m[2]), m[3]))
 	}
+	all = append(all, bare...)
 	seen := map[string]bool{}
 	var out []string
 	for _, s := range all {

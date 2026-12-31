@@ -300,6 +300,13 @@ func TestLongResultsStayOutOfTheContext(t *testing.T) {
 	if ok, s := r.resultRead(map[string]any{"id": "r1", "offset": 19990.0}); !ok || !strings.HasSuffix(s, "NEEDLE here") {
 		t.Fatalf("%v %q", ok, s)
 	}
+	r.keep("log", `{"content":"`+strings.Repeat(`line ok\n`, 2000)+`ERROR disk full\nline ok"}`)
+	if ok, s := r.resultRead(map[string]any{"id": "r5", "find": "error"}); !ok || !strings.HasPrefix(s, "Found on 1 lines: ERROR disk full\n") {
+		t.Fatalf("the line that was looked for comes first: %q", clipRunes(s, 200))
+	}
+	if s := str(flatten([]Message{{"role": "assistant", "tool_calls": []any{map[string]any{"function": map[string]any{"name": "fs_write", "arguments": strings.Repeat("y", 900)}}}}})[0]["content"]); !strings.Contains(s, "all 900 characters were sent") {
+		t.Fatalf("a shortened call says so: %q", s)
+	}
 	if !contains(r.pinned, "result_read") {
 		t.Fatal("result_read is not on offer")
 	}
@@ -320,5 +327,75 @@ func TestReadingEarlierChats(t *testing.T) {
 	}
 	if ok, s := h.searchChats("train lahore"); !ok || !strings.Contains(s, "n0") || strings.Contains(s, "n1 ") {
 		t.Fatalf("%v %s", ok, s)
+	}
+}
+
+// Seen with the real models: "find the error in big.log" opened guide.md, because the chat model was free to choose. The listed file the request names is read, with no model asked.
+func TestTheNamedFileIsTheOneRead(t *testing.T) {
+	s := &scripted{
+		chat: func(int, map[string]any) (string, []map[string]any) { return "Disk full.", nil },
+		decide: pickJev(func(st string) string {
+			if strings.Contains(st, "fs_read {") {
+				return "finish"
+			}
+			if strings.Contains(st, "fs_list {") {
+				return "fs_read"
+			}
+			return "fs_list"
+		}, func(string, map[string]any) string { return "(none of these)" }),
+	}
+	calls, _, _ := agentRun(t, s, nil, "find the error in Big.log and tell me what it says", func(name string, _ map[string]any) CallResult {
+		if name == "fs_list" {
+			return CallResult{OK: true, Text: `{"entries":[{"type":"file","path":"/w/guide.md"},{"type":"file","path":"/w/Big.log"},{"type":"dir","path":"/w/d"}]}`}
+		}
+		return CallResult{OK: true, Text: "ERROR disk full"}
+	})
+	if s.chats != 1 || len(calls) != 2 || calls[1] != `fs_read {"path":"/w/Big.log"}` {
+		t.Fatalf("%d chat requests, %v", s.chats, calls)
+	}
+	if f := fileNamed("compare a.md and b.md", []string{"/w/a.md", "/w/b.md"}, nil); f != "" {
+		t.Fatalf("two are named, %s was taken", f)
+	}
+	if f := fileNamed("compare a.md and b.md", []string{"/w/a.md", "/w/b.md"}, []Step{{Gist: `fs_read {"path":"/w/a.md"} -> ok: x`}}); f != "/w/b.md" {
+		t.Fatalf("the second one: %q", f)
+	}
+	if f := fileNamed("open xa.md", []string{"/w/a.md"}, nil); f != "" {
+		t.Fatal("part of a longer name")
+	}
+}
+
+// Also seen: the decision model chose to finish while judging the job 26% done, and the file was never written. In Auto mode the next step is taken instead.
+func TestAutoModeDoesNotEndHalfDone(t *testing.T) {
+	wrote := false
+	s := &scripted{}
+	s.chat = func(_ int, b map[string]any) (string, []map[string]any) {
+		if len(asList(b["tools"])) > 0 && !wrote {
+			return "", []map[string]any{{"name": "fs_write", "arguments": `{"path":"/w/check.js","content":"1"}`}}
+		}
+		return "Written.", nil
+	}
+	pick := pickJev(func(st string) string {
+		if strings.Contains(st, "fs_list {") {
+			return "finish"
+		}
+		return "fs_list"
+	}, func(string, map[string]any) string { return "(none of these)" })
+	s.decide = func(n int, qs map[string]any, st string) map[string]any {
+		a := pick(n, qs, st)
+		if _, ok := qs["done"]; ok {
+			v := 0.26
+			if wrote {
+				v = 0.97
+			}
+			a["done"] = map[string]any{"type": "noul", "noul": v}
+		}
+		return a
+	}
+	calls, text, _ := agentRun(t, s, nil, "make a check for the .md files here", func(name string, _ map[string]any) CallResult {
+		wrote = wrote || name == "fs_write"
+		return CallResult{OK: true, Text: "ok"}
+	})
+	if !wrote || text != "Written." || s.chats != 2 || len(calls) != 2 {
+		t.Fatalf("%v %q, %d chat requests", calls, text, s.chats)
 	}
 }
