@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -169,6 +170,8 @@ type replyState struct {
 	kept     *results // the long answers of its steps, whole
 	planList *PlanList
 	planBook struct{ nodes int }
+
+	wantCompact atomic.Bool // the agent asked for this chat to be compacted: done when the reply ends
 }
 
 // run is one run's state: what the reply has built up as the model talks, and what the tools need.
@@ -189,11 +192,12 @@ type run struct {
 
 	*replyState // what the reply has built up: shared by the run and the parts of its plan, which are copies of the run with their own messages and label
 
-	messages []Message
-	history  []Step
-	models   map[string]any
-	zod      map[string]toolFn
-	lastReq  string
+	messages    []Message
+	compactedTo int // how large the messages were after they were last compacted, in tokens
+	history     []Step
+	models      map[string]any
+	zod         map[string]toolFn
+	lastReq     string
 
 	gateObjective string
 	gateHistory   *[]Step
@@ -352,6 +356,9 @@ func (r *run) journalOf() []Step {
 // ── one run ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 func (r *run) load(prompt string) *Run {
+	l := r.h.compacting(r.id)
+	l.Lock() // a compaction under way is waited for
+	defer l.Unlock()
 	run := r.h.chats.read(r.id)
 	if run == nil {
 		run = &Run{ID: r.id, Type: "direct", CreatedAt: time.Now().UnixMilli()}
@@ -461,7 +468,7 @@ func (r *run) execute(prompt string) {
 	}
 	r.messages = []Message{{"role": "system", "content": r.systemPrompt() + attachedNote(r.attached) + screenNote(ex.ui)}}
 	r.messages = append(r.messages, talk...)
-	r.compact(true)
+	r.compact()
 
 	r.respond(chat)
 	r.totalRow(began)
@@ -477,6 +484,7 @@ func (r *run) execute(prompt string) {
 }
 
 func (r *run) finish(chat *Run) {
+	r.settle(chat)
 	r.save(chat)
 	r.emit(map[string]any{"kind": "done"})
 }
@@ -504,10 +512,12 @@ func screenNote(ui string) string {
 
 func historyOf(chat *Run) []Message {
 	var out []Message
+	if s := carriedOf(chat); s != "" { // the chat was compacted: what was kept of the older part goes first
+		out = append(out, Message{"role": "user", "content": carriedHead + s})
+	}
 	for _, m := range chat.Messages {
-		role := str(m["role"])
-		if (role == "user" || role == "assistant") && strings.TrimSpace(str(m["text"])) != "" && !truthy(m["error"]) {
-			out = append(out, Message{"role": role, "content": str(m["text"])})
+		if inMemory(m) {
+			out = append(out, Message{"role": str(m["role"]), "content": str(m["text"])})
 		}
 	}
 	return out

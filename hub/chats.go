@@ -1,7 +1,6 @@
 package hub
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"regexp"
@@ -18,12 +17,11 @@ import (
 var reChatID = regexp.MustCompile(`^[\w.-]{1,80}$`)
 
 type chats struct {
-	mu       sync.Mutex
-	seen     map[string]chatSeen // what a chat file looked like when it was last read: a list reads only the files that changed
-	files    Store
-	emit     func(runID string, ev map[string]any)
-	complete func(ctx context.Context, prompt, system string) (string, error)
-	stop     func(id string)
+	mu    sync.Mutex
+	seen  map[string]chatSeen // what a chat file looked like when it was last read: a list reads only the files that changed
+	files Store
+	emit  func(runID string, ev map[string]any)
+	stop  func(id string)
 }
 
 type chatSeen struct {
@@ -174,31 +172,6 @@ func (c *chats) move(id, folder string) map[string]any {
 	}
 	_ = c.save(r)
 	c.emit("", map[string]any{"kind": "ui_command", "action": "move_chat", "params": map[string]any{"id": id, "folder": folder}})
-	return map[string]any{"ok": true}
-}
-
-// compact summarises the older part of a chat into one message and keeps the latest few.
-func (c *chats) compact(ctx context.Context, id string, keep int) map[string]any {
-	r := c.read(id)
-	if r == nil || len(r.Messages) <= keep+2 {
-		return map[string]any{"ok": false, "reason": "Nothing to compact yet"}
-	}
-	var lines []string
-	for _, m := range r.Messages[:len(r.Messages)-keep] {
-		lines = append(lines, str(m["role"])+": "+clipRunes(str(m["text"]), 1500))
-	}
-	text := clipRunes(strings.Join(lines, "\n"), 24000)
-	summary, err := c.complete(ctx, text, "Summarise this earlier part of a chat in under 300 words: what the person wants, what was done and what it returned, and anything still open. Plain sentences, no preamble.")
-	if err != nil {
-		return map[string]any{"ok": false, "reason": "Could not summarise: " + clipRunes(err.Error(), 120)}
-	}
-	if summary = strings.TrimSpace(summary); summary == "" {
-		return map[string]any{"ok": false, "reason": "The model gave no summary"}
-	}
-	msgs := []map[string]any{{"role": "assistant", "text": "Summary of the earlier part of this chat:\n\n" + summary, "time": ""}}
-	r.Messages = append(msgs, r.Messages[len(r.Messages)-keep:]...)
-	_ = c.save(r)
-	c.emit("", map[string]any{"kind": "ui_command", "action": "refresh_chats"})
 	return map[string]any{"ok": true}
 }
 

@@ -69,3 +69,29 @@ func TestPickFilesRoute(t *testing.T) {
 		t.Fatal("a read must not open a window")
 	}
 }
+
+func TestPastePictureIsSavedOnlyWhenItIsOne(t *testing.T) {
+	h, _, _ := newTestHub()
+	saved := ""
+	h.o.SavePicture = func(data []byte, ext string) (string, error) {
+		saved = string(data)
+		return "/kept/pasted" + ext, nil
+	}
+	paste := func(data string) map[string]any {
+		b, _ := json.Marshal(map[string]any{"data": base64.StdEncoding.EncodeToString([]byte(data))})
+		return asMap(call(h, "POST", "/api/workspace/paste-picture", string(b)).JSON)
+	}
+	png := "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+	if r := paste(png); r["ok"] != true || r["path"] != "/kept/pasted.png" || saved != png {
+		t.Fatalf("%v", r)
+	}
+	saved = ""
+	for _, bad := range []string{"", "a script", png + strings.Repeat("x", maxPicture)} {
+		if r := paste(bad); r["ok"] != false || r["error"] == "" || saved != "" {
+			t.Fatalf("%v", r)
+		}
+	}
+	if call(h, "GET", "/api/workspace/paste-picture", "").Status != 404 {
+		t.Fatal("only a POST saves")
+	}
+}

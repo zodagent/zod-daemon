@@ -452,6 +452,21 @@ func (r *run) zodTools() map[string]toolFn {
 		"connectors_manage":    func(r *run, a map[string]any) (bool, string) { return h.connectorsManage(r, a) },
 		"update_manage":        func(r *run, a map[string]any) (bool, string) { return h.updateManage(r, a) },
 		"skill_use":            func(r *run, a map[string]any) (bool, string) { return h.lib.skill(str(a["skill"])) },
+		"plan_update":          func(r *run, a map[string]any) (bool, string) { return r.planTool(a) },
+		"theme_make":           func(r *run, a map[string]any) (bool, string) { return h.themeMake(r, a) },
+		"agent_spawn": func(r *run, a map[string]any) (bool, string) {
+			return h.agents.spawn(str(a["task"]), "", nil, r.settings)
+		},
+		"agent_run": func(r *run, a map[string]any) (bool, string) { return h.agentRun(r, a) },
+		"agent_list": func(r *run, a map[string]any) (bool, string) {
+			l := h.agents.list()
+			if len(l) == 0 {
+				return true, "no background agents"
+			}
+			b, _ := json.MarshalIndent(l, "", " ")
+			return true, string(b)
+		},
+		"agent_result": func(r *run, a map[string]any) (bool, string) { return h.agents.result(str(a["id"])) },
 	}
 }
 
@@ -646,7 +661,14 @@ func (h *Hub) chatManage(r *run, a map[string]any) (bool, string) {
 			r.settings["workFolder"] = folder
 		}
 	case "compact":
-		res = h.chats.compact(r.ctx, id, 4)
+		if id == r.id {
+			r.wantCompact.Store(true) // this reply is not in the chat yet: it is compacted as soon as the reply ends
+			return true, "this chat will be compacted when this reply ends"
+		}
+		res = h.compact(r.ctx, id)
+		if res["ok"] != true {
+			return false, str(res["reason"])
+		}
 	default:
 		res = map[string]any{"ok": false, "error": "op is list, recent, read, new, rename, move, compact or delete"}
 	}

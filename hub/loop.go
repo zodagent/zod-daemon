@@ -276,6 +276,7 @@ func (r *run) plain(why string, b *budget, from int) error {
 		if r.aborted() {
 			return r.ctx.Err()
 		}
+		r.compact()
 		p := r.printer()
 		later := n > 0
 		first := true
@@ -391,9 +392,11 @@ func (r *run) decided(messages []Message, tools []ToolDef, depth int, b *budget)
 		}
 		if over := b.over(r, step); over != "" {
 			r.decision("Stopped at the limit of "+over+`: say "go on" to continue`, false, 0, "")
-			return r.speak(messages, withEvidence(fmt.Sprintf("You stopped at the limit of %s. Say what was done and what is left, and that the person can tell you to go on.", over), ls.history[ls.before:]))
+			return r.speak(ls.messages, withEvidence(fmt.Sprintf("You stopped at the limit of %s. Say what was done and what is left, and that the person can tell you to go on.", over), ls.history[ls.before:]))
 		}
-		r.compact(false) // results pile up: what no longer fits is summarised before the next decision
+		r.messages = ls.messages // (the results of a plan's parts are in the loop's own list)
+		r.compact()              // results pile up: what the job no longer needs is set aside before the next decision
+		ls.messages = r.messages
 		st := DState{Objective: ls.objective, Conversation: ls.conversation, History: ls.history[ls.before:], Earlier: ls.history[:ls.before], Tabs: ls.tabs, Files: ls.files, Page: ls.page, Auto: r.auto(), Last: ls.last, Did: len(ls.history) > ls.before, Mode: ls.mode, Recalled: ls.recalled,
 			Rerouted: len(ls.history) == ls.reroutedAt, Screen: r.screen, Pinned: append(append([]string(nil), r.pinned...), ls.page.pageTools()...),
 			CanPlan:   !ls.planned && depth < planDepth && r.planBook.nodes+2 <= planNodes && len([]rune(ls.objective)) >= planMinChars,

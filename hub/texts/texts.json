@@ -1139,6 +1139,12 @@
    "max": 2000000,
    "about": "How many tokens of chat the model is given (0 for the model's own)."
   },
+  "autoCompactAt": {
+   "type": "number",
+   "min": 50,
+   "max": 100,
+   "about": "How full the model's memory may get, in percent, before a chat is compacted on its own (100: never)."
+  },
   "llmModel": {
    "def": "",
    "type": "text",

@@ -65,6 +65,7 @@ type Options struct {
 	Notify       func(title, body string)                                         // a desktop notification, best effort
 	PickFolder   func(ctx context.Context, title, start string) (string, error)   // the system's own folder window; "" when the person closed it
 	PickFiles    func(ctx context.Context, title, start string) ([]string, error) // the same window for files, one or more
+	SavePicture  func(data []byte, ext string) (string, error)                    // keeps a pasted picture as a file and answers with its path
 	Sessions     SessionSource
 	Link         Link          // the daemon's tools, in process
 	ApprovalWait time.Duration // how long a question waits for the person (two minutes when 0)
@@ -94,6 +95,9 @@ type Hub struct {
 	listener *listenerT
 	model    httpModel
 	madeChat string
+	compacts sync.Map // chat id -> the lock of its compaction
+	winMu    sync.Mutex
+	windows  map[string]windowSeen // by provider address
 }
 
 // New makes a hub and reads its settings.
@@ -104,7 +108,6 @@ func New(o Options) *Hub {
 	h := &Hub{o: o, subs: map[int]func(string){}, window: map[string]any{}}
 	h.notes = &notes{files: o.Files, emit: h.Emit, settings: h.Settings, raise: o.Notify}
 	h.chats = &chats{files: o.Files, emit: h.Emit}
-	h.chats.complete = h.complete
 	h.chats.stop = func(id string) {
 		h.runner.Stop(id)
 		for i := 0; i < 30 && h.runner.isRunning(id); i++ {
@@ -433,7 +436,11 @@ func (h *Hub) Handle(ctx context.Context, r Request) Reply {
 	case "/api/confirm":
 		return jsonReply(map[string]any{"ok": h.runner.Answer(str(body["id"]), truthy(body["ok"]))})
 	case "/api/compact":
-		return jsonReply(h.chats.compact(ctx, str(body["runId"]), 4))
+		return jsonReply(h.compact(ctx, str(body["runId"])))
+	case "/flow/llm/window":
+		s := h.Settings()
+		prompt, tools := h.carries(s)
+		return jsonReply(map[string]any{"window": h.windowOf(ctx, s), "prompt": prompt, "tools": tools})
 	case "/api/models":
 		return h.models(ctx, r.Search)
 	case "/api/backup", "/api/backup/run", "/api/backup/restore":
@@ -462,6 +469,11 @@ func (h *Hub) Handle(ctx context.Context, r Request) Reply {
 			return jsonReply(map[string]any{"ok": false, "error": "not found"}, 404)
 		}
 		return jsonReply(h.pickFiles(ctx, body))
+	case "/api/workspace/paste-picture":
+		if method != "POST" {
+			return jsonReply(map[string]any{"ok": false, "error": "not found"}, 404)
+		}
+		return jsonReply(h.pastePicture(body))
 	case "/api/workspace/picture":
 		q, _ := url.ParseQuery(strings.TrimPrefix(r.Search, "?"))
 		return h.picture(ctx, q.Get("path"))
@@ -484,8 +496,6 @@ func (h *Hub) Handle(ctx context.Context, r Request) Reply {
 		return jsonReply(s)
 	case "/api/updater/apply":
 		return jsonReply(map[string]any{"ok": true})
-	case "/flow/llm/window":
-		return jsonReply(map[string]any{"window": 128000})
 	case "/api/workspace":
 		return jsonReply(map[string]any{"ok": true, "folder": "", "name": ""})
 	case "/api/schedules":

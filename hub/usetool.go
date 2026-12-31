@@ -427,61 +427,6 @@ func (r *run) llmWrite(style string) (bool, string) {
 	return true, text
 }
 
-// ── the length of the chat ──────────────────────────────────────────────────────────────────────────────────────────────
-
-const keepTail = 6
-
-func tokensOf(ms []Message) int {
-	n := 0
-	for _, m := range ms {
-		b, _ := json.Marshal(m["content"])
-		tc, _ := json.Marshal(m["tool_calls"])
-		n += len(b) + len(tc)
-	}
-	return (n + 3) / 4
-}
-
-// compact: when what is about to be sent is more than about 70% of the model's window, everything but the last few messages is summarised by the chat model into one note that goes
-// first. The tool-call/result pairs in the kept tail stay whole, so a provider never sees a result without its call.
-func (r *run) compact(first bool) {
-	window := 128000
-	if v, ok := r.settings["contextWindow"].(float64); ok && v > 0 {
-		window = int(v)
-	} else if r.ex.writer != nil {
-		window = 32000
-	}
-	ms := r.messages
-	if tokensOf(ms) < window*7/10 || len(ms) <= keepTail+2 {
-		return
-	}
-	cut := max(1, len(ms)-keepTail)
-	for cut > 1 && ms[cut]["role"] == "tool" {
-		cut--
-	}
-	old := ms[1:cut]
-	if len(old) == 0 {
-		return
-	}
-	var lines []string
-	for _, m := range old {
-		c := m["content"]
-		if c == nil {
-			c = m["tool_calls"]
-		}
-		cs, _ := c.(string)
-		if cs == "" {
-			cb, _ := json.Marshal(c)
-			cs = string(cb)
-		}
-		lines = append(lines, str(m["role"])+": "+cs)
-	}
-	summary, err := r.model.Words(r.ctx, "summarise", "Summarise this earlier part of a chat in under 300 words: what the person wants, what was decided, what was done (tools used and what they returned), and anything still open. Plain sentences, no preamble.", clipRunes(strings.Join(lines, "\n"), 60000))
-	if err != nil || strings.TrimSpace(summary) == "" {
-		return // could not summarise: send it as it is rather than lose it
-	}
-	r.messages = append([]Message{ms[0], {"role": "user", "content": "[Earlier in this chat, summarised]\n" + strings.TrimSpace(summary)}}, ms[cut:]...)
-}
-
 // providerModels lists the models the linked provider offers (its own /models list).
 func (h *Hub) providerModels(ctx context.Context, decision bool) ([]string, error) {
 	s := h.Settings()

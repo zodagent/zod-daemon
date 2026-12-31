@@ -210,9 +210,10 @@ func (d *Daemon) goHub() *hub.Hub {
 			Sessions: hubSessions{&d.sessions},
 			Link:     hubLink{d},
 			StepWait: hubWait(), ListenWait: hubWait(),
-			Notify:     func(t, b string) { go osNotify(t, b) },
-			PickFolder: pickFolder,
-			PickFiles:  pickFiles,
+			Notify:      func(t, b string) { go osNotify(t, b) },
+			PickFolder:  pickFolder,
+			PickFiles:   pickFiles,
+			SavePicture: savePasted,
 		})
 		go func() { // what the daemon ran for a routine while the app was closed is brought in, as the page used to do
 			tick := time.NewTicker(time.Minute)
