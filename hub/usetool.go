@@ -164,6 +164,9 @@ func (r *run) useTool(call ToolCall) string {
 	if isZodTool(call.Name) {
 		return end(false, call.Name+" is not available in the daemon's hub yet", nil)
 	}
+	if gone := r.lacking(call.Name, args); len(gone) > 0 {
+		return end(false, "nothing was run: "+strings.Join(gone, " and ")+" is needed and was not given", nil)
+	}
 	scoped, bad := scopeCall(call.Name, args, str(r.settings["workFolder"]))
 	if p := str(args["path"]); bad != "" && truthy(r.settings["yolo"]) && lookFiles[call.Name] && (reAbs.MatchString(p) || strings.HasPrefix(p, "~")) {
 		scoped, bad = args, "" // Auto mode: looking at a place named in full is not held to the folder; writing, moving and deleting are
@@ -505,4 +508,23 @@ func (h *Hub) providerModels(ctx context.Context, decision bool) ([]string, erro
 		}
 	}
 	return out, nil
+}
+
+// lacking are the arguments a browser tool cannot do without and did not get: typing no text was reported as done.
+func (r *run) lacking(name string, args map[string]any) []string {
+	if !strings.HasPrefix(name, "browser_") {
+		return nil
+	}
+	var out []string
+	for _, t := range r.tools {
+		if t.Name == name {
+			for _, k := range asList(t.Parameters["required"]) {
+				if v, ok := args[str(k)]; !ok || v == nil {
+					out = append(out, str(k))
+				}
+			}
+			break
+		}
+	}
+	return out
 }

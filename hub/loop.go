@@ -16,6 +16,7 @@ const (
 	maxConsults = 3 // after this many unsure steps in a run, the turn ends with an account of what was done
 	sameLimit   = 4 // the same step this many times in a row ends the loop with an account
 	maxReroutes = 2
+	maxStale    = 3 // browser steps in a row that changed nothing on the page
 	emergency   = "emergency fallback: the decision model is not answering"
 	rerouteNote = "Going in circles: the next step must be a route not tried yet (another tool of the family, the page of the item itself, or the screen with computer_screenshot and computer_click). Do not repeat a step that has failed or returned the same."
 )
@@ -357,6 +358,8 @@ type loopState struct {
 	messages           []Message
 	tabs               []tabRef          // the browser's tabs as last listed
 	files              []string          // the files last listed
+	page               *pageView         // the page as last read
+	stale              int               // browser steps in a row that left the page as it was
 	seen               map[string]string // what each call (tool and arguments) returned last
 	rested             map[string]int    // tools that led nowhere, and the step from which they are offered again
 	unformed           int               // calls whose arguments nobody could write
@@ -391,8 +394,8 @@ func (r *run) decided(messages []Message, tools []ToolDef, depth int, b *budget)
 			return r.speak(messages, withEvidence(fmt.Sprintf("You stopped at the limit of %s. Say what was done and what is left, and that the person can tell you to go on.", over), ls.history[ls.before:]))
 		}
 		r.compact(false) // results pile up: what no longer fits is summarised before the next decision
-		st := DState{Objective: ls.objective, Conversation: ls.conversation, History: ls.history[ls.before:], Earlier: ls.history[:ls.before], Tabs: ls.tabs, Files: ls.files, Auto: r.auto(), Last: ls.last, Did: len(ls.history) > ls.before, Mode: ls.mode, Recalled: ls.recalled,
-			Rerouted: len(ls.history) == ls.reroutedAt, Screen: r.screen, Pinned: r.pinned,
+		st := DState{Objective: ls.objective, Conversation: ls.conversation, History: ls.history[ls.before:], Earlier: ls.history[:ls.before], Tabs: ls.tabs, Files: ls.files, Page: ls.page, Auto: r.auto(), Last: ls.last, Did: len(ls.history) > ls.before, Mode: ls.mode, Recalled: ls.recalled,
+			Rerouted: len(ls.history) == ls.reroutedAt, Screen: r.screen, Pinned: append(append([]string(nil), r.pinned...), ls.page.pageTools()...),
 			CanPlan:   !ls.planned && depth < planDepth && r.planBook.nodes+2 <= planNodes && len([]rune(ls.objective)) >= planMinChars,
 			Checklist: r.planList.note()}
 		choices := ls.rideOut(decisionChoices(tools, ls.history[ls.before:]))
@@ -560,6 +563,14 @@ func (r *run) dispatch(ls *loopState, d *Decision, step, depth int) (bool, strin
 		r.decision(fmt.Sprintf("Going in circles (%s): taking a route not tried yet, %d of %d", d.Why, ls.reroutes, maxReroutes), false, d.MS, "")
 		return false, "", nil
 	}
+	if ls.stale >= maxStale && d.Op == "call" && strings.HasPrefix(d.Name, "browser_") { // the page has not moved for several steps: the chat model, which reads all of it, takes one step or answers
+		ls.stale = 0
+		if ls.consults < maxConsults {
+			return r.consult(ls, &Decision{Op: "defer", Unfinished: true, Why: "the page has not changed for several steps", Candidates: d.Candidates})
+		}
+		text, err := r.speak(ls.messages, withEvidence("The page stopped changing. Answer the person now from what it shows: what was found or done, and what is left if anything.", ls.history[ls.before:]))
+		return true, text, err
+	}
 	if d.Op == "plan" { // a plan is tried once per run: the parts run, and the decision model then decides what is next
 		ls.planned = true
 		r.showChoice(d)
@@ -697,13 +708,22 @@ func (r *run) took(ls *loopState, calls []ToolCall) {
 			ls.rest(c.Name) // the same call with the same answer, or a second failure in a row: something else is next
 		}
 		ls.seen[c.Name+c.Args], ls.lastTool = outs[i], c.Name
+		seen, room := outs[i], 100
+		if p := pageOf(c.Name, outs[i], ls.page); ok && p != nil {
+			if p.same(ls.page) {
+				ls.stale++
+			} else {
+				ls.stale = 0
+			}
+			ls.page, seen, room = p, p.says(), 220
+		}
 		res := "failed"
 		if ok {
 			res = "ok"
 		}
-		ls.history = append(ls.history, Step{Gist: fmt.Sprintf("%s %s -> %s: %s", c.Name, clipRunes(c.Args, 80), res, clipRunes(reSpace.ReplaceAllString(outs[i], " "), 100))})
-		ls.last = &Last{OK: ok, Text: clipRunes(outs[i], 300), Outside: ok && fromOutside(c.Name)} // a failure is the tool's own words, not a page's: only content that was read counts as outside
-		ls.outputs = append(ls.outputs, c.Name+": "+ls.last.Text)
+		ls.history = append(ls.history, Step{Gist: fmt.Sprintf("%s %s -> %s: %s", c.Name, clipRunes(c.Args, 80), res, clipRunes(reSpace.ReplaceAllString(seen, " "), room))})
+		ls.last = &Last{OK: ok, Text: clipRunes(seen, lastLen), Outside: ok && fromOutside(c.Name)} // a failure is the tool's own words, not a page's: only content that was read counts as outside
+		ls.outputs = append(ls.outputs, c.Name+": "+clipRunes(outs[i], 300))
 	}
 	r.ageResults(ls.messages)
 	r.messages = ls.messages
@@ -763,6 +783,9 @@ func wantsWords(t ToolDef, args map[string]any) bool {
 		return false
 	}
 	props, _ := propsOf(t)
+	if _, aimed := args["ref"]; aimed && t.Name == "browser_click" {
+		return false // it knows what to click
+	}
 	for _, p := range props {
 		if _, have := args[p.name]; !have && !sidelines[p.name] && !isEnum(p.def) && contains([]string{"string", "array", "object"}, str(p.def["type"])) {
 			return true

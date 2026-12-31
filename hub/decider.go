@@ -86,10 +86,11 @@ type DState struct {
 	Pinned       []string
 	CanPlan      bool
 	Checklist    string
-	Earlier      []Step   // what the turns before this one did: background, never this run's own steps
-	Tabs         []tabRef // the browser's tabs as last listed in this run
-	Files        []string // the files last listed in this run, by path
-	Auto         bool     // nobody is to be asked
+	Earlier      []Step    // what the turns before this one did: background, never this run's own steps
+	Tabs         []tabRef  // the browser's tabs as last listed in this run
+	Page         *pageView // the page as last read in this run
+	Files        []string  // the files last listed in this run, by path
+	Auto         bool      // nobody is to be asked
 }
 
 // Decision is one cycle's outcome. Op is call, answer, ask or defer (not sure: the chat model, which has the tools, is consulted).
@@ -818,6 +819,10 @@ func (d *Decider) chooseArgs(ctx context.Context, tool ToolDef, wanted []prop, r
 				crit[none] = "the request does not say"
 			}
 			ask = "%s for %s: which one does the next step of this request need? %q"
+		case p.name == "ref" && tool.Name == "browser_click" && st.Page.presses() != nil:
+			crit = st.Page.presses()
+			crit[none] = "something else on the page, or a place that is not in this list"
+			ask = "%s for %s: which of these has to be pressed for the next step of this request? %q"
 		case p.name == "tabId" && len(st.Tabs) > 0:
 			for _, t := range st.Tabs {
 				crit[t.ID] = t.Title + " | " + t.URL
@@ -842,7 +847,7 @@ func (d *Decider) chooseArgs(ctx context.Context, tool ToolDef, wanted []prop, r
 	if len(hist) > 5 {
 		hist = hist[len(hist)-5:]
 	}
-	sb, _ := json.Marshal(map[string]any{"request": st.Objective, "capability": tool.Name, "history": nonNilSteps(hist)})
+	sb, _ := json.Marshal(map[string]any{"request": st.Objective, "capability": tool.Name, "history": nonNilSteps(hist), "last": st.Last})
 	ans, err := d.post(ctx, map[string]any{"model": d.Model, "state": string(sb), "questions": qs})
 	if err != nil {
 		return nil

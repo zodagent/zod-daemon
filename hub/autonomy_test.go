@@ -399,3 +399,79 @@ func TestAutoModeDoesNotEndHalfDone(t *testing.T) {
 		t.Fatalf("%v %q, %d chat requests", calls, text, s.chats)
 	}
 }
+
+// Seen with the real models: the prices were on the page, but the decision model was shown only the first characters of the answer, which are the fields, and went on for 35 steps.
+func TestTheDecisionModelSeesWhatIsNewOnAPage(t *testing.T) {
+	form := func(text string) string {
+		b, _ := json.Marshal(map[string]any{"after": map[string]any{"title": "SkyFind", "url": "http://f", "text": text, "elements": []any{
+			map[string]any{"ref": 1, "tag": "input", "type": "text", "label": "From", "value": "Lahore"},
+			map[string]any{"ref": 3, "tag": "select", "label": "Month", "value": "February 2027"},
+			map[string]any{"ref": 4, "tag": "button", "label": "Search flights"}, map[string]any{"ref": 5, "tag": "a", "label": "Help"}}}})
+		return string(b)
+	}
+	saw := ""
+	s := &scripted{
+		chat: func(int, map[string]any) (string, []map[string]any) { return "flydubai, $412.", nil },
+		decide: pickJev(func(st string) string {
+			if strings.Contains(st, "New on the page: 11 Feb flydubai $412") {
+				saw = st
+				return "finish"
+			}
+			if strings.Contains(st, "browser_snapshot {") {
+				return "browser_click"
+			}
+			return "browser_snapshot"
+		}, func(_ string, crit map[string]any) string {
+			for id, c := range crit {
+				if c == "button: Search flights" {
+					return id
+				}
+			}
+			return "(none of these)"
+		}),
+	}
+	calls, _, _ := agentRun(t, s, nil, "find the cheapest flight in feb on this page", func(name string, _ map[string]any) CallResult {
+		if name == "browser_click" {
+			return CallResult{OK: true, Text: form("Find a flight\n11 Feb flydubai $412")}
+		}
+		return CallResult{OK: true, Text: form("Find a flight")}
+	})
+	if saw == "" || len(calls) != 2 || calls[1] != `browser_click {"ref":4}` || s.chats != 1 {
+		t.Fatalf("%v, %d chat requests", calls, s.chats)
+	}
+	if p := pageOf("browser_click", form("x"), nil); !contains(p.pageTools(), "browser_select") || !contains(p.pageTools(), "browser_fill") || !strings.Contains(p.says(), `Month (list) = "February 2027"`) {
+		t.Fatal(p.says(), p.pageTools())
+	}
+}
+
+// A page that no longer changes is not clicked for ever: after three such steps the chat model reads it and answers.
+func TestAPageThatDoesNotMoveEndsTheClicking(t *testing.T) {
+	s := &scripted{
+		chat: func(_ int, b map[string]any) (string, []map[string]any) {
+			if b["tool_choice"] != nil && str(asMap(asMap(b["tool_choice"])["function"])["name"]) == "browser_scroll" {
+				return "", []map[string]any{{"name": "browser_scroll", "arguments": `{"direction":"down"}`}}
+			}
+			return "Nothing more on it.", nil
+		},
+		decide: pickJev(func(string) string { return "browser_snapshot" }, func(string, map[string]any) string { return "(none of these)" }),
+	}
+	n := 0
+	calls, text, _ := agentRun(t, s, nil, "read this page", func(string, map[string]any) CallResult {
+		n++
+		return CallResult{OK: true, Text: fmt.Sprintf(`{"title":"T","url":"http://f","text":"same","at":%d}`, n)}
+	})
+	if len(calls) > 5 || !strings.Contains(text, "Nothing more") {
+		t.Fatalf("%v %q", calls, text)
+	}
+}
+
+func TestTypingNothingIsNotDone(t *testing.T) {
+	r := &run{replyState: &replyState{}}
+	r.tools = []ToolDef{{Name: "browser_type", Parameters: map[string]any{"required": []any{"text"}}}}
+	if l := r.lacking("browser_type", map[string]any{"tabId": 1.0}); len(l) != 1 || l[0] != "text" {
+		t.Fatal(l)
+	}
+	if l := r.lacking("browser_type", map[string]any{"text": ""}); len(l) != 0 {
+		t.Fatal("clearing a field is allowed")
+	}
+}
