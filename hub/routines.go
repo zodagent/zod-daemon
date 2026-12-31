@@ -2,17 +2,17 @@ package hub
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/url"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
-// Routines: each is a file (workspace/routines/<id>.js: "// when — what" and then one function), the same files the Routines screen reads. The daemon keeps the schedule and runs
+// Routines (the person sees them as relays: relays.go): each is a file (workspace/routines/<id>.js: "// when — what" and then one function), the same files the Routines screen reads. The daemon keeps the schedule and runs
 // the routine when the app is closed, so saving one also hands it to the daemon (a task of the same name).
 
 var (
@@ -167,9 +167,12 @@ func indexOf(l []string, s string) int {
 
 // ── the routines of the hub ──────────────────────────────────────────────────────────────────────────────────────────────
 
-const routinesNeedDaemon = "Routines run on the Zod daemon."
+const routinesNeedDaemon = "Relays run on the Zod daemon."
 
-type routines struct{ h *Hub }
+type routines struct {
+	h  *Hub
+	mu sync.Mutex // the files of runs: read, added to and written
+}
 
 func routinePath(id string) string { return "workspace/routines/" + id + ".js" }
 func routineOff(id string) string  { return "workspace/routines/" + id + ".off" }
@@ -191,10 +194,10 @@ func daemonScript(source string) string {
 
 func (rt *routines) problem(source string) string {
 	if strings.TrimSpace(source) == "" {
-		return "the routine is empty"
+		return "the relay is empty"
 	}
 	if len(source) > 20000 {
-		return "the routine is longer than 20,000 characters"
+		return "the relay is longer than 20,000 characters"
 	}
 	_, _, _, p := routineHead(source)
 	return p
@@ -211,40 +214,37 @@ func (rt *routines) sync(ctx context.Context, id, source string, enabled bool) e
 	_, what, sched, _ := routineHead(source)
 	st, r := rt.api(ctx, "POST", "/api/daemon/tasks/save", map[string]any{"name": id, "title": id, "what": what, "script": daemonScript(source), "schedule": sched, "enabled": enabled, "replace": true})
 	if r == nil || r["ok"] != true {
-		return fmt.Errorf("%s", orDefault(str(r["error"]), fmt.Sprintf("the daemon did not take the routine (%d)", st)))
+		return fmt.Errorf("%s", orDefault(str(r["error"]), fmt.Sprintf("the daemon did not take the relay (%d)", st)))
 	}
 	return nil
 }
 
+// routineSource is a routine's file from its parts.
+func routineSource(when, what, script string) string {
+	line := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	return "// " + line(when) + " — " + line(what) + "\n" + strings.TrimSpace(script) + "\n"
+}
+
 func (rt *routines) save(ctx context.Context, id, source string) map[string]any {
+	return rt.saveAs(ctx, id, source, true)
+}
+
+func (rt *routines) saveAs(ctx context.Context, id, source string, on bool) map[string]any {
 	if !reRoutineID.MatchString(id) {
-		return map[string]any{"ok": false, "error": "a routine id is lowercase letters, digits, - and _ (up to 64)"}
+		return map[string]any{"ok": false, "error": "a relay id is lowercase letters, digits, - and _ (up to 64)"}
 	}
 	if p := rt.problem(source); p != "" {
 		return map[string]any{"ok": false, "error": p}
 	}
 	_ = rt.h.o.Files.Write(routinePath(id), source)
-	_ = rt.h.o.Files.Remove(routineOff(id))
+	rt.mark(id, on)
 	if rt.h.o.Link == nil {
 		return map[string]any{"ok": true, "saved": true, "warning": routinesNeedDaemon}
 	}
-	if err := rt.sync(ctx, id, source, true); err != nil {
+	if err := rt.sync(ctx, id, source, on); err != nil {
 		return map[string]any{"ok": true, "saved": true, "warning": "Saved here, but the daemon did not take it: " + err.Error()}
 	}
 	return map[string]any{"ok": true, "saved": true, "synced": true}
-}
-
-func (rt *routines) remember(id string, run map[string]any) {
-	doc := struct{ Runs []any }{}
-	if t, ok := rt.h.o.Files.Read(routineRuns(id)); ok {
-		_ = json.Unmarshal([]byte(t), &doc)
-	}
-	doc.Runs = append([]any{run}, doc.Runs...)
-	if len(doc.Runs) > 30 {
-		doc.Runs = doc.Runs[:30]
-	}
-	b, _ := json.Marshal(map[string]any{"runs": doc.Runs})
-	_ = rt.h.o.Files.Write(routineRuns(id), string(b))
 }
 
 func (rt *routines) run(ctx context.Context, id string) map[string]any {
@@ -253,7 +253,7 @@ func (rt *routines) run(ctx context.Context, id string) map[string]any {
 	}
 	source, ok := rt.h.o.Files.Read(routinePath(id))
 	if !ok {
-		return map[string]any{"ok": false, "error": "no such routine"}
+		return map[string]any{"ok": false, "error": "no such relay"}
 	}
 	_, off := rt.h.o.Files.Read(routineOff(id))
 	if err := rt.sync(ctx, id, source, !off); err != nil {
@@ -267,23 +267,41 @@ func (rt *routines) run(ctx context.Context, id string) map[string]any {
 	if okRun {
 		status = "ok"
 	}
-	rt.remember(id, map[string]any{"id": "r" + strconv.FormatInt(time.Now().UnixMilli(), 10), "startedAt": started, "finishedAt": time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), "status": status, "result": result})
+	rt.keep(id, map[string]any{"id": "r" + strconv.FormatInt(time.Now().UnixMilli(), 10), "startedAt": started, "finishedAt": time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), "status": status, "result": result})
 	out := map[string]any{"ok": okRun, "result": result}
 	if !okRun {
-		out["error"] = orDefault(str(r["note"]), orDefault(str(r["status"]), "the routine failed"))
+		out["error"] = orDefault(str(r["note"]), orDefault(str(r["status"]), "the relay failed"))
+	}
+	return out
+}
+
+// mark keeps whether a routine is on: a file next to it says that it is off.
+func (rt *routines) mark(id string, on bool) {
+	if on {
+		_ = rt.h.o.Files.Remove(routineOff(id))
+	} else {
+		_ = rt.h.o.Files.Write(routineOff(id), "")
+	}
+}
+
+func (rt *routines) set(ctx context.Context, id string, on bool) map[string]any {
+	rt.mark(id, on)
+	out := map[string]any{"ok": true, "enabled": on}
+	_, r := rt.api(ctx, "POST", "/api/daemon/tasks/set", map[string]any{"name": id, "enabled": on})
+	if on && r["ok"] != true { // the daemon does not have it (it was brought back from a backup, or saved while there was none): hand it over
+		source, _ := rt.h.o.Files.Read(routinePath(id))
+		if rt.h.o.Link == nil {
+			out["warning"] = routinesNeedDaemon
+		} else if err := rt.sync(ctx, id, source, true); err != nil {
+			out["warning"] = "It is on, but the daemon did not take it: " + err.Error()
+		}
 	}
 	return out
 }
 
 func (rt *routines) toggle(ctx context.Context, id string) map[string]any {
 	_, wasOff := rt.h.o.Files.Read(routineOff(id))
-	if wasOff {
-		_ = rt.h.o.Files.Remove(routineOff(id))
-	} else {
-		_ = rt.h.o.Files.Write(routineOff(id), "")
-	}
-	rt.api(ctx, "POST", "/api/daemon/tasks/set", map[string]any{"name": id, "enabled": wasOff})
-	return map[string]any{"ok": true, "enabled": wasOff}
+	return rt.set(ctx, id, wasOff)
 }
 
 func (rt *routines) remove(ctx context.Context, id string) map[string]any {
@@ -294,83 +312,50 @@ func (rt *routines) remove(ctx context.Context, id string) map[string]any {
 	return map[string]any{"ok": true}
 }
 
-func (rt *routines) list() []map[string]any {
-	out := []map[string]any{}
+func (rt *routines) ids() []string {
+	var out []string
 	for _, e := range rt.h.o.Files.List("workspace/routines") {
-		if !strings.HasSuffix(e.Name, ".js") {
-			continue
+		if strings.HasSuffix(e.Name, ".js") {
+			out = append(out, strings.TrimSuffix(e.Name, ".js"))
 		}
-		id := strings.TrimSuffix(e.Name, ".js")
-		src, _ := rt.h.o.Files.Read(routinePath(id))
-		when, what, _, _ := routineHead(src)
-		_, off := rt.h.o.Files.Read(routineOff(id))
-		last := "never run"
-		if t, ok := rt.h.o.Files.Read(routineRuns(id)); ok {
-			var doc struct{ Runs []map[string]any }
-			if json.Unmarshal([]byte(t), &doc) == nil && len(doc.Runs) > 0 {
-				last = str(doc.Runs[0]["status"]) + " " + str(doc.Runs[0]["startedAt"])
-			}
-		}
-		out = append(out, map[string]any{"id": id, "when": when, "what": what, "on": !off, "last": last})
 	}
 	return out
 }
 
-// PullRuns brings in the runs that happened on the daemon while the app was closed, so the Routines screen shows them.
+// PullRuns brings in the runs that happened on the daemon while the app was closed, so the page shows them.
 func (rt *routines) pullRuns(ctx context.Context) {
-	if rt.h.o.Link == nil {
+	for _, id := range rt.ids() {
+		rt.pull(ctx, id)
+	}
+}
+
+func (rt *routines) pull(ctx context.Context, id string) {
+	_, r := rt.api(ctx, "GET", "/api/daemon/tasks/log?name="+url.QueryEscape(id), nil)
+	if r["ok"] != true {
 		return
 	}
-	for _, e := range rt.h.o.Files.List("workspace/routines") {
-		if !strings.HasSuffix(e.Name, ".js") {
+	runs := asList(r["runs"])
+	var add []map[string]any
+	for i, x := range runs {
+		m := asMap(x)
+		if str(m["trigger"]) != "schedule" || str(m["status"]) == "skipped" {
 			continue
 		}
-		id := strings.TrimSuffix(e.Name, ".js")
-		_, r := rt.api(ctx, "GET", "/api/daemon/tasks/log?name="+url.QueryEscape(id), nil)
-		if r == nil || r["ok"] != true {
-			continue
+		started, _ := time.Parse(time.RFC3339Nano, str(m["started"]))
+		status := "error"
+		if str(m["status"]) == "ok" {
+			status = "ok"
 		}
-		doc := struct{ Runs []map[string]any }{}
-		if t, ok := rt.h.o.Files.Read(routineRuns(id)); ok {
-			_ = json.Unmarshal([]byte(t), &doc)
+		result := str(m["note"])
+		if i == len(runs)-1 {
+			if _, rest, ok := strings.Cut(str(r["last"]), "\n"); ok {
+				result = clipRunes(strings.TrimSpace(rest), 4000)
+			}
 		}
-		known := map[string]bool{}
-		for _, x := range doc.Runs {
-			known[str(x["startedAt"])] = true
-		}
-		runs := asList(r["runs"])
-		var fresh []map[string]any
-		for i, x := range runs {
-			m := asMap(x)
-			if str(m["trigger"]) != "schedule" || str(m["status"]) == "skipped" || known[str(m["started"])] {
-				continue
-			}
-			started, _ := time.Parse(time.RFC3339Nano, str(m["started"]))
-			status := "error"
-			if str(m["status"]) == "ok" {
-				status = "ok"
-			}
-			result := str(m["note"])
-			if i == len(runs)-1 {
-				if _, rest, ok := strings.Cut(str(r["last"]), "\n"); ok {
-					result = clipRunes(strings.TrimSpace(rest), 4000)
-				}
-			}
-			fresh = append(fresh, map[string]any{"id": "d" + strconv.FormatInt(started.UnixMilli(), 10), "startedAt": str(m["started"]),
-				"finishedAt": started.Add(time.Duration(num(m["ms"])) * time.Millisecond).UTC().Format("2006-01-02T15:04:05.000Z"), "status": status, "result": result})
-		}
-		if len(fresh) > 0 {
-			for l, rgt := 0, len(fresh)-1; l < rgt; l, rgt = l+1, rgt-1 {
-				fresh[l], fresh[rgt] = fresh[rgt], fresh[l]
-			}
-			all := append(toAny(fresh), toAny(doc.Runs)...)
-			if len(all) > 30 {
-				all = all[:30]
-			}
-			b, _ := json.Marshal(map[string]any{"runs": all})
-			_ = rt.h.o.Files.Write(routineRuns(id), string(b))
-		}
+		add = append(add, map[string]any{"id": "d" + strconv.FormatInt(started.UnixMilli(), 10), "startedAt": str(m["started"]),
+			"finishedAt": started.Add(time.Duration(num(m["ms"])) * time.Millisecond).UTC().Format("2006-01-02T15:04:05.000Z"), "status": status, "result": result})
 	}
+	rt.keep(id, add...)
 }
 
 // op is POST /api/schedules/op: run | toggle | remove | save.
@@ -388,17 +373,17 @@ func (rt *routines) op(ctx context.Context, name, ref string, extra map[string]a
 	return map[string]any{"ok": false, "error": "unknown operation " + name}
 }
 
-// tool is the chat's routine_* tools: [ok, words for the model].
+// tool is the chat's relay_* tools: [ok, words for the model].
 func (rt *routines) tool(ctx context.Context, name string, a map[string]any) (bool, string) {
 	id := str(a["id"])
 	switch name {
-	case "routine_list":
-		return true, jsonString(rt.list())
-	case "routine_toggle", "routine_remove":
+	case "relay_list":
+		return true, jsonString(rt.h.relayList(ctx))
+	case "relay_toggle", "relay_remove":
 		if _, ok := rt.h.o.Files.Read(routinePath(id)); !ok {
-			return false, `no routine "` + id + `"`
+			return false, `no relay "` + id + `"`
 		}
-		if name == "routine_remove" {
+		if name == "relay_remove" {
 			rt.remove(ctx, id)
 			return true, "removed " + id
 		}
@@ -407,14 +392,14 @@ func (rt *routines) tool(ctx context.Context, name string, a map[string]any) (bo
 			on = "on"
 		}
 		return true, id + " is now " + on
-	case "routine_run":
+	case "relay_run":
 		r := rt.run(ctx, id)
 		if r["ok"] != true {
 			return false, str(r["error"])
 		}
 		return true, orDefault(str(r["result"]), "(it finished and returned nothing)")
-	case "routine_save":
-		src := "// " + strings.TrimSpace(str(a["when"])) + " — " + strings.TrimSpace(str(a["what"])) + "\n" + strings.TrimSpace(str(a["script"])) + "\n"
+	case "relay_save":
+		src := routineSource(str(a["when"]), str(a["what"]), str(a["script"]))
 		r := rt.save(ctx, id, src)
 		if r["ok"] != true {
 			return false, str(r["error"])
@@ -428,5 +413,5 @@ func (rt *routines) tool(ctx context.Context, name string, a map[string]any) (bo
 		}
 		return true, s
 	}
-	return false, "no such routine tool"
+	return false, "no such relay tool"
 }

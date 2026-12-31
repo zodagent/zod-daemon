@@ -291,7 +291,7 @@ func (d *Daemon) disconnect(id string, forget bool) {
 	}
 	specs := loadConnSpecs()
 	if s, ok := specs[id]; ok {
-		if forget && s.Custom {
+		if forget { // one of the catalog can be connected again from there
 			delete(specs, id)
 		} else {
 			s.Enabled = false
@@ -417,11 +417,17 @@ func (d *Daemon) connectorsAPI(w http.ResponseWriter, r *http.Request) {
 			add(id, s.Name)
 		}
 	}
+	known := []map[string]any{} // set up here but switched off: a relay that uses one says so, and it can be connected again by its id
+	for id, s := range specs {
+		if !seen[id] {
+			known = append(known, map[string]any{"id": id, "name": s.Name})
+		}
+	}
 	catalog := []map[string]any{}
 	for _, c := range connCatalog {
 		catalog = append(catalog, map[string]any{"id": c.ID, "name": c.Name, "cat": c.Cat, "desc": c.Desc, "transport": "stdio", "popular": c.Popular, "added": seen[c.ID]})
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "servers": servers, "catalog": catalog})
+	writeJSON(w, 200, map[string]any{"ok": true, "servers": servers, "known": known, "catalog": catalog})
 }
 
 func (d *Daemon) connectorsOp(op string) http.HandlerFunc {

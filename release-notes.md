@@ -1,11 +1,10 @@
-Zod can now see what a web page answers, and choosing a folder opens your computer's own folder window.
+Routines and connectors are one feature now: **Relays**.
 
-- **The decision model sees the page.** It was shown only the first characters of a browser result, which are the form fields: prices stood on the page while it kept clicking. It is now told what is new on the page, what the fields hold, what can be pressed, and the text. The same flight search on a test page, with the real models: over 45 seconds without an answer before, 6 seconds and 5 steps with the right answer after.
-- **Fewer chat-model calls in the browser.** The decision model picks what to click from the page itself, and a form with several fields is filled in one step.
-- **A page that does not change is not clicked for ever.** After three such steps the chat model reads it and takes one step or answers.
-- **A list is chosen from** (`browser_select`), and typing with no text is an error instead of "done".
-- **The remaining prompts are rewritten**: the writing voice, the loop without a decision model, arguments, plan mode, background agents, and the longest tool descriptions.
-- **The system's folder window.** The app (4.3.0 and later) asks the daemon for it instead of listing folders in the chat: the desktop portal on Linux (zenity or kdialog without one), the Finder's window on macOS, the folder dialog on Windows. Closing it changes nothing.
-- **For MCP clients:** the hub has a new route, `POST /api/workspace/pick`, which answers with the path chosen. A daemon with no desktop (Docker, a server) says it cannot open a window.
+- **A relay says everything about itself.** When it runs, which apps it uses, how the last run went, when the next one is, and what is wrong in one sentence, such as "GitHub needs reconnecting". The apps are read from its script, so the routines you already have show theirs with nothing to fill in.
+- **Connected apps know who uses them.** Each lists its relays. An app that is switched off is still listed, so it can be connected again without typing its command, and removing one forgets it, with its keys.
+- **In a chat**, "make a relay that…" works, and so does "routine". Zod now knows how a relay calls a connected app's tool, and `zod_status` really does report relays and connected apps.
+- **Nothing to move.** Your routines, connectors, their files and the old routes keep working.
+- **Runs are in order.** A run by hand and a scheduled one close together are now kept newest first.
+- **For the app and MCP clients:** `GET /api/relays`, `GET /api/relays/{id}`, `POST /api/relays/op` and `POST /api/relays/apps/{id}/connect|disconnect|remove` (docs/relays-api.md); `apiLevel` is 5. The chat's tools are `relay_*`; `routine_*` is still accepted.
 
-Checked with the real models on a local test site in Chromium with the extension, and with a stand-in desktop portal on Linux. Web search with the real models was not checked. A real folder window has not been tried on any system; the macOS and Windows builds compile and were not run.
+The Relays page itself is in the app. Checked on Linux with a real relay calling a small test app (saved, run, app switched off, connected again, removed), and in chats with a scripted model only, not a live one.

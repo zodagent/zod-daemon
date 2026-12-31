@@ -31,7 +31,7 @@ type Link interface {
 
 // reading and looking: nothing changes
 var safeTools = setOf("browser_status", "browser_tabs", "browser_snapshot", "browser_find", "browser_screenshot", "browser_wait", "browser_wait_for", "browser_hover",
-	"fs_list", "fs_stat", "fs_read", "shell_read", "shell_list", "routine_list", "zod_status", "web_fetch", "web_search", "memory_recall", "tools_search", "skill_use", "llm_write",
+	"fs_list", "fs_stat", "fs_read", "shell_read", "shell_list", "relay_list", "zod_status", "web_fetch", "web_search", "memory_recall", "tools_search", "skill_use", "llm_write",
 	"agent_list", "agent_result", "result_read", "chats_search", "plan_update", "zod_open", "models_list")
 
 // the operations of Zod's own tools that only look: the one used when none is given, and the ones that change nothing
@@ -473,6 +473,7 @@ func (h *Hub) status(ctx context.Context) map[string]any {
 	}
 	if h.o.Link != nil {
 		out["daemon"] = map[string]any{"running": true, "tools": len(h.o.Link.Tools(ctx))}
+		out["relays"], out["connectedApps"] = h.relayStatus(ctx)
 	}
 	return out
 }
@@ -510,13 +511,13 @@ func (h *Hub) zodOpen(r *run, a map[string]any) (bool, string) {
 	}
 	switch {
 	case page != "":
-		h.Emit("", map[string]any{"kind": "ui_command", "action": "open_page", "params": map[string]any{"page": page}})
+		h.Emit("", map[string]any{"kind": "ui_command", "action": "open_page", "params": openPage(page)})
 	case search != nil:
 		h.Emit("", map[string]any{"kind": "ui_command", "action": "open_search", "params": map[string]any{"q": str(search)}})
 	case chat != "":
 		h.Emit("", map[string]any{"kind": "ui_command", "action": "open_run", "params": map[string]any{"runId": chat}})
 	default:
-		return false, "say a page (Settings, Routines, Connectors, Usage, Wallpaper), a search, or a chat id"
+		return false, "say a page (Settings, Relays, Connected apps, Usage, Wallpaper), a search, or a chat id"
 	}
 	return true, "opened in the window"
 }

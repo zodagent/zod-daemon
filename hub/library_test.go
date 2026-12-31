@@ -57,7 +57,7 @@ func TestRoutineSaveHandsTheTaskToTheDaemon(t *testing.T) {
 	if bad := h.routines.save(context.Background(), "x", "no header\nasync () => 1"); bad["ok"] != false {
 		t.Fatal("a routine with no header was kept")
 	}
-	if l := h.routines.list(); len(l) != 1 || l[0]["when"] != "weekdays 09:00" {
+	if l := h.relayList(context.Background()); len(l) != 1 || l[0]["when"] != "weekdays 09:00" {
 		t.Fatalf("%v", l)
 	}
 }

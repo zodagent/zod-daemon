@@ -64,6 +64,9 @@ func (r *run) Shots() []string {
 
 // useTool is one tool call: shown as a step, asked about when it changes something, run, and its result handed back as words for the model.
 func (r *run) useTool(call ToolCall) string {
+	if o, ok := r.model.(ToolRunner); !ok || !o.Owns(call.Name) {
+		call.Name = relayTool(call.Name)
+	}
 	args := parseArgs(call.Args)
 	id := call.ID
 	if id == "" {
@@ -157,7 +160,7 @@ func (r *run) useTool(call ToolCall) string {
 		okk, words := fn(r, args)
 		return end(okk, words, nil)
 	}
-	if strings.HasPrefix(call.Name, "routine_") {
+	if strings.HasPrefix(call.Name, "relay_") {
 		okk, words := r.h.routines.tool(r.ctx, call.Name, args)
 		return end(okk, words, nil)
 	}
@@ -206,9 +209,9 @@ func copyMap(m map[string]any) map[string]any {
 func (r *run) permission(call ToolCall, args map[string]any) (string, string) {
 	flagged := ruleFlag(call.Name, args)
 	risk := riskOf(call.Name, args)
-	if strings.HasPrefix(call.Name, "routine_") {
+	if strings.HasPrefix(call.Name, "relay_") {
 		risk = "change"
-		if call.Name == "routine_list" {
+		if call.Name == "relay_list" {
 			risk = "safe"
 		}
 	}
@@ -332,7 +335,7 @@ func (r *run) toolsFor() []ToolDef {
 	if r.ex.only != nil {
 		var keep []ToolDef
 		for _, t := range tools {
-			if contains(r.ex.only, t.Name) || roleKeeps[t.Name] {
+			if contains(r.ex.only, t.Name) || contains(r.ex.only, strings.Replace(t.Name, "relay_", "routine_", 1)) || roleKeeps[t.Name] {
 				keep = append(keep, t)
 			}
 		}

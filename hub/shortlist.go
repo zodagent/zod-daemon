@@ -33,7 +33,7 @@ var intents = []intent{
 	on(`\b(fill|form|sign ?up|log ?in|submit|dropdown)\b`, "browser_fill", "browser_select", "browser_press"),
 	on(`\b(history|visited|bookmarks?|downloads?)\b`, "browser_history", "browser_bookmarks", "browser_downloads", "chat_manage"),
 	on(`\b(chats?|messages?|msg\w*|conversations?|earlier|previous)\b`, "chat_manage"),
-	on(`\b(routines?|schedul\w*|every (day|week|hour|morning|monday)|daily|weekly|cron)\b`, "routine_list", "routine_save", "routine_run", "routine_toggle", "routine_remove"),
+	on(`\b(relays?|routines?|schedul\w*|every (day|week|hour|morning|monday)|daily|weekly|cron)\b`, "relay_list", "relay_save", "relay_run", "relay_toggle", "relay_remove"),
 	on(`\b(settings?|dark|light mode|language|font|mode)\b`, "zod_settings", "theme_make"),
 	on(`\b(themes?|colou?rs?)\b`, "theme_make", "zod_settings"),
 	on(`\bwallpapers?\b`, "wallpaper_manage"),
@@ -63,7 +63,7 @@ var companions = map[string][]string{
 	"computer_": {"computer_screenshot", "computer_click", "computer_type", "computer_key", "computer_focus", "computer_controls", "computer_windows"},
 	"shell_":    {"shell_start", "shell_read", "shell_stop"},
 	"fs_":       {"fs_stat", "fs_move", "fs_mkdir"},
-	"routine_":  {"routine_list", "routine_run", "routine_save"},
+	"relay_":    {"relay_list", "relay_run", "relay_save"},
 	"agent_":    {"agent_list", "agent_result"},
 }
 

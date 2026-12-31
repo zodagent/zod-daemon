@@ -48,7 +48,7 @@ type Run struct {
 	Note     string `json:"note,omitempty"`
 }
 
-var nameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,39}$`)
+var nameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 func tasksDir() string { return path("tasks") }
 
@@ -261,7 +261,7 @@ func (d *Daemon) runTask(ctx context.Context, t Task, trigger string) Run {
 	}
 	bun, ok := findBun()
 	if !ok {
-		return skip("the routines runtime is not installed: zod-daemon runtime install")
+		return skip("the runtime that relays need is not installed: zod-daemon runtime install")
 	}
 	if !d.acquireSlot(ctx) {
 		return skip("cancelled")

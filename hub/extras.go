@@ -82,7 +82,7 @@ func (h *Hub) connectorsManage(r *run, a map[string]any) (bool, string) {
 	}
 	key := strings.TrimSpace(orDefault(str(a["id"]), str(a["name"])))
 	if key == "" || isGap(key) {
-		return false, "which connector? give its id from list (or, for a new one, a name and the command that starts it)"
+		return false, "which app? give its id from list (or, for a new one, a name and the command that starts it)"
 	}
 	body := map[string]any{}
 	if op == "connect" && str(a["command"]) != "" {
@@ -108,7 +108,7 @@ func (h *Hub) connectorsManage(r *run, a map[string]any) (bool, string) {
 	}
 	why := orDefault(str(res["error"]), orDefault(str(res["reason"]), "the daemon did not accept it"))
 	if regexp.MustCompile(`(?i)token|key|credential|auth|env`).MatchString(why) {
-		return false, why + ". It needs a secret only the person has: ask them to enter it on the Connectors page (Settings), never to paste it in the chat."
+		return false, why + ". It needs a secret only the person has: ask them to enter it in Connected apps on the Relays page, never to paste it in the chat."
 	}
 	return false, why
 }

@@ -477,6 +477,9 @@ func (h *Hub) Handle(ctx context.Context, r Request) Reply {
 	case "/api/schedules":
 		return jsonReply(map[string]any{"ok": true, "schedules": []any{}})
 	}
+	if a, ok := h.relayRoutes(ctx, method, path, body); ok {
+		return a
+	}
 	if strings.HasPrefix(path, "/api/wallpaper") {
 		if w, ok := h.walls.route(ctx, method, pathname, r.Search, r.Body); ok {
 			return w

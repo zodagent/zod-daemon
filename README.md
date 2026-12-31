@@ -17,7 +17,7 @@ An open source MCP server in a single Go binary. No runtime to install, no cloud
 
 </div>
 
-The Zod daemon is a background program (one binary of about 8 MB, written in Go, nothing else to install) that gives Zod, and any [MCP](https://modelcontextprotocol.io) client such as **Claude Code, Cursor or Claude Desktop**, **64 tools** on your computer. It serves the **browser tools** through the [Zod Browser extension](https://github.com/zodagent/zod-browser-extension) (tabs, pages, forms, bookmarks, history, downloads, logged in as you), **file and shell tools** for the whole computer, **web search and page reading**, **other MCP servers as connectors**, and **scheduled JavaScript routines**. It has a command line, a local control API and an MCP endpoint, and it can start at login.
+The Zod daemon is a background program (one binary of about 8 MB, written in Go, nothing else to install) that gives Zod, and any [MCP](https://modelcontextprotocol.io) client such as **Claude Code, Cursor or Claude Desktop**, **64 tools** on your computer. It serves the **browser tools** through the [Zod Browser extension](https://github.com/zodagent/zod-browser-extension) (tabs, pages, forms, bookmarks, history, downloads, logged in as you), **file and shell tools** for the whole computer, **web search and page reading**, and **relays**: scheduled jobs that can use other MCP servers as **connected apps**. It has a command line, a local control API and an MCP endpoint, and it can start at login.
 
 **Status: early (0.11.0).** Tested on Linux, including against the real Chrome extension. The macOS and Windows builds compile and are published, but nobody has run them yet; see [Not done yet](#not-done-yet).
 
@@ -269,6 +269,10 @@ zod-daemon access files on
 ## Web tools
 
 `web_fetch {url, maxChars}` reads a page as plain text and `web_search {query, limit}` looks something up (DuckDuckGo's plain page, no key). Both refuse addresses on this computer or its network, checked when the connection is made.
+
+## Relays: jobs and the apps they use
+
+The Zod app shows routines and connectors as one feature, **Relays**: a relay says when it runs, which apps it uses and what it does, and the **connected apps** are the MCP servers below. Underneath they stay two engines, described in the next two sections, and one connected app can serve many relays and every chat. The app's API is in [docs/relays-api.md](docs/relays-api.md): `GET /api/relays`, `GET /api/relays/{id}`, `POST /api/relays/op`, `POST /api/relays/apps/{id}/connect|disconnect|remove`. In a chat the tools are `relay_save`, `relay_list`, `relay_run`, `relay_toggle` and `relay_remove`; their old names (`routine_*`) still work.
 
 ## Routines: JavaScript tasks on a schedule
 

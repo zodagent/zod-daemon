@@ -73,6 +73,15 @@ func TestConnectorsStartListCallAndStop(t *testing.T) {
 	if tl := mcp(t, srv, `{"jsonrpc":"2.0","id":3,"method":"tools/list"}`); strings.Contains(fmt.Sprint(tl), "echoer__echo") {
 		t.Fatal("a stopped connector still offers tools")
 	}
+	// switched off it is still known by name (never its command or keys), and remove forgets it
+	_, list = do(t, "GET", srv.URL+"/api/daemon/connectors", tok, "", "")
+	if k := list["known"].([]any); len(k) != 1 || len(k[0].(map[string]any)) != 2 || k[0].(map[string]any)["name"] != "Echoer" {
+		t.Fatalf("known: %v", list["known"])
+	}
+	do(t, "POST", srv.URL+"/api/daemon/connectors/remove", tok, "", `{"id":"echoer"}`)
+	if _, list = do(t, "GET", srv.URL+"/api/daemon/connectors", tok, "", ""); len(list["known"].([]any)) != 0 {
+		t.Fatalf("still known: %v", list["known"])
+	}
 	d.stopConnectors()
 }
 
