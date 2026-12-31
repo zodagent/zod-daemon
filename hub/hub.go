@@ -62,7 +62,8 @@ type Options struct {
 	Version      string
 	Build        string
 	Origin       string
-	Notify       func(title, body string) // a desktop notification, best effort
+	Notify       func(title, body string)                                       // a desktop notification, best effort
+	PickFolder   func(ctx context.Context, title, start string) (string, error) // the system's own folder window; "" when the person closed it
 	Sessions     SessionSource
 	Link         Link          // the daemon's tools, in process
 	ApprovalWait time.Duration // how long a question waits for the person (two minutes when 0)
@@ -445,6 +446,11 @@ func (h *Hub) Handle(ctx context.Context, r Request) Reply {
 		return jsonReply(h.connectorsCatalog(ctx))
 	case "/api/workspace/browse":
 		return jsonReply(h.browse(ctx, r.Search))
+	case "/api/workspace/pick":
+		if method != "POST" { // it opens a window on the person's screen: never on a plain read
+			return jsonReply(map[string]any{"ok": false, "error": "not found"}, 404)
+		}
+		return jsonReply(h.pickFolder(ctx, body))
 	case "/api/terminal", "/api/terminal/stop":
 		return jsonReply(h.terminal(ctx, path, body))
 	case "/api/schedules/op":

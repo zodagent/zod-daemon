@@ -178,6 +178,22 @@ func (h *Hub) browse(ctx context.Context, search string) map[string]any {
 	return map[string]any{"ok": true, "path": j["path"], "home": home, "parent": parentOf(str(j["path"])), "dirs": dirs}
 }
 
+// pickFolder opens the system's own folder window on this computer and answers with the path chosen: { ok, path }, { ok: false, cancelled } or { ok: false, error }.
+// It only answers: which chat or setting takes the folder is the caller's business.
+func (h *Hub) pickFolder(ctx context.Context, body map[string]any) map[string]any {
+	if h.o.PickFolder == nil {
+		return map[string]any{"ok": false, "error": needsDaemon}
+	}
+	p, err := h.o.PickFolder(ctx, str(body["title"]), str(body["start"]))
+	switch {
+	case err != nil:
+		return map[string]any{"ok": false, "error": clipRunes(err.Error(), 300)}
+	case p == "":
+		return map[string]any{"ok": false, "cancelled": true}
+	}
+	return map[string]any{"ok": true, "path": p}
+}
+
 // ── the terminal screen: the daemon's background commands, and stopping one ─────────────────────────────────────────────
 
 func (h *Hub) terminal(ctx context.Context, path string, body map[string]any) map[string]any {

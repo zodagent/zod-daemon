@@ -102,3 +102,33 @@ func TestChatOpsAndNotes(t *testing.T) {
 		t.Fatalf("notes: %v", n)
 	}
 }
+
+func TestPickFolderRoute(t *testing.T) {
+	h, _, _ := newTestHub()
+	body := func(r Reply) map[string]any {
+		b, _ := json.Marshal(r.JSON)
+		var m map[string]any
+		_ = json.Unmarshal(b, &m)
+		return m
+	}
+	if m := body(call(h, "POST", "/api/workspace/pick", "{}")); m["ok"] != false || m["error"] == "" {
+		t.Fatalf("with no window to open: %v", m)
+	}
+	path, asked := "/home/me/Work", ""
+	var fail error
+	h.o.PickFolder = func(_ context.Context, _, start string) (string, error) { asked = start; return path, fail }
+	if m := body(call(h, "POST", "/api/workspace/pick", `{"start":"~/Downloads"}`)); m["ok"] != true || m["path"] != path || asked != "~/Downloads" {
+		t.Fatalf("chosen: %v (start %q)", m, asked)
+	}
+	path = ""
+	if m := body(call(h, "POST", "/api/workspace/pick", "{}")); m["ok"] != false || m["cancelled"] != true {
+		t.Fatalf("closed: %v", m)
+	}
+	fail = &hubErr{"no desktop"}
+	if m := body(call(h, "POST", "/api/workspace/pick", "{}")); m["error"] != "no desktop" {
+		t.Fatalf("failed: %v", m)
+	}
+	if r := call(h, "GET", "/api/workspace/pick", ""); r.Status != 404 {
+		t.Fatal("a read must not open a window")
+	}
+}
