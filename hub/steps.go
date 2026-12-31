@@ -129,14 +129,20 @@ func (s *Steps) report(ctx context.Context, r *stepRun) map[string]any {
 	if wait == 0 {
 		wait = defaultWait
 	}
-	r.mu.Lock()
-	idle := !r.done && r.err == "" && r.w.Pending() == nil
-	r.mu.Unlock()
-	if idle {
+	idle := func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return !r.done && r.err == "" && r.w.Pending() == nil
+	}
+	late := time.NewTimer(wait)
+	defer late.Stop()
+	for over := false; !over && idle(); { // (a signal may be left from the ask just answered: it is not news)
 		select {
 		case <-r.sig:
-		case <-time.After(wait):
+		case <-late.C:
+			over = true
 		case <-ctx.Done():
+			over = true
 		}
 	}
 	r.mu.Lock()

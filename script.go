@@ -132,6 +132,9 @@ func listOf(sm map[string]any, keys ...string) []any {
 }
 
 func (e *scriptEnv) runStep(sm map[string]any) error {
+	if sm["if"] == nil && sm["while"] == nil && sm["wait"] == nil && (sm["set"] == nil || sm["value"] == nil) {
+		sm = opForm(sm)
+	}
 	if err := e.tick(); err != nil {
 		return err
 	}

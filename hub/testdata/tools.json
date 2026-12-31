@@ -1,0 +1,1633 @@
+[
+ {
+  "Name": "browser_status",
+  "Description": "Whether the Chrome extension is connected to this daemon.",
+  "Parameters": {
+   "properties": {},
+   "type": "object"
+  }
+ },
+ {
+  "Name": "browser_tabs",
+  "Description": "The tabs open in the person's browser: id, title, address, which is active.",
+  "Parameters": {
+   "properties": {},
+   "type": "object"
+  }
+ },
+ {
+  "Name": "browser_open",
+  "Description": "Open an address in a new tab of YOUR OWN browser window and work in it. Returns its tab id. foreground: true opens it in the person's window instead.",
+  "Parameters": {
+   "properties": {
+    "foreground": {
+     "type": "boolean"
+    },
+    "then": {
+     "type": "string"
+    },
+    "url": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "url"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "browser_navigate",
+  "Description": "Go to an address in a tab, or back, forward, reload with action.",
+  "Parameters": {
+   "properties": {
+    "action": {
+     "type": "string"
+    },
+    "tabId": {
+     "type": "number"
+    },
+    "then": {
+     "type": "string"
+    },
+    "url": {
+     "type": "string"
+    }
+   },
+   "type": "object"
+  }
+ },
+ {
+  "Name": "browser_snapshot",
+  "Description": "Read the page: its text and a numbered list of what can be clicked or typed into (use the numbers as ref). Do this before acting. Read again with nothing changed, it answers with a short note (fresh: true reads it anyway).",
+  "Parameters": {
+   "properties": {
+    "fresh": {
+     "type": "boolean"
+    },
+    "maxElements": {
+     "type": "number"
+    },
+    "maxText": {
+     "type": "number"
+    },
+    "tabId": {
+     "type": "number"
+    }
+   },
+   "type": "object"
+  }
+ },
+ {
+  "Name": "browser_find",
+  "Description": "Find text on the page (visible text, labels, placeholders) and get a ref for what holds it.",
+  "Parameters": {
+   "properties": {
+    "limit": {
+     "type": "number"
+    },
+    "query": {
+     "type": "string"
+    },
+    "tabId": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "query"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "browser_wait_for",
+  "Description": "Wait until the page shows text (visible text only), loses textGone, has a CSS selector, or its address contains url (up to seconds, default 10, at most 20). urlContains and titleContains are the same idea for the address and the tab title; networkIdle: true waits until the page is loaded, has requested nothing new for 0.6 s and has no request in flight or timer (up to 5 s) pending. For a button that has only an icon, wait for its selector, for example [aria-label=\"Attach files\"].",
+  "Parameters": {
+   "properties": {
+    "networkIdle": {
+     "type": "boolean"
+    },
+    "seconds": {
+     "type": "number"
+    },
+    "selector": {
+     "type": "string"
+    },
+    "tabId": {
+     "type": "number"
+    },
+    "text": {
+     "type": "string"
+    },
+    "textGone": {
+     "type": "string"
+    },
+    "then": {
+     "type": "string"
+    },
+    "titleContains": {
+     "type": "string"
+    },
+    "url": {
+     "type": "string"
+    },
+    "urlContains": {
+     "type": "string"
+    },
+    "verbose": {
+     "type": "boolean"
+    }
+   },
+   "type": "object"
+  }
+ },
+ {
+  "Name": "browser_hover",
+  "Description": "Move the pointer over an element by its ref, or by the text it shows (target).",
+  "Parameters": {
+   "properties": {
+    "ref": {
+     "type": "number"
+    },
+    "tabId": {
+     "type": "number"
+    },
+    "target": {
+     "type": "string"
+    },
+    "then": {
+     "type": "string"
+    },
+    "verbose": {
+     "type": "boolean"
+    }
+   },
+   "type": "object"
+  }
+ },
+ {
+  "Name": "browser_fill",
+  "Description": "Fill several form fields at once: fields is a list of { ref, value } or { ref, checked }; instead of a ref, a field can name its label or placeholder: { target: \"Subject\", value }.",
+  "Parameters": {
+   "properties": {
+    "fields": {
+     "items": {
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "tabId": {
+     "type": "number"
+    },
+    "then": {
+     "type": "string"
+    },
+    "verbose": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "fields"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "browser_eval",
+  "Description": "Run JavaScript inside the page: a single expression (document.title) returns its value; otherwise the body of an async function (`return` the result). It runs as the person, in their logged-in page. Some sites (Gmail) forbid scripts from strings: then use browser_snapshot, browser_click, browser_type, browser_upload instead.",
+  "Parameters": {
+   "properties": {
+    "code": {
+     "type": "string"
+    },
+    "tabId": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "code"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "browser_activate",
+  "Description": "Bring a tab to the front and work in it.",
+  "Parameters": {
+   "properties": {
+    "tabId": {
+     "type": "number"
+    },
+    "then": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "tabId"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "browser_screenshot",
+  "Description": "A picture of the tab as it looks now (the browser window). Takes no focus. An identical picture to your last one is not sent again (a short note says so; fresh: true sends it).",
+  "Parameters": {
+   "properties": {
+    "fresh": {
+     "type": "boolean"
+    },
+    "tabId": {
+     "type": "number"
+    }
+   },
+   "type": "object"
+  }
+ },
+ {
+  "Name": "browser_click",
+  "Description": "Click an element by its ref (from browser_snapshot or browser_find), by the text it shows (target: \"Send\", no snapshot needed), or at a point x, y. Returns the page after. A native file picker or any dialog outside the page cannot be clicked here: use computer_screenshot and computer_click.",
+  "Parameters": {
+   "properties": {
+    "button": {
+     "type": "string"
+    },
+    "double": {
+     "type": "boolean"
+    },
+    "force": {
+     "type": "boolean"
+    },
+    "label": {
+     "type": "string"
+    },
+    "picture": {
+     "type": "boolean"
+    },
+    "ref": {
+     "type": "number"
+    },
+    "tabId": {
+     "type": "number"
+    },
+    "target": {
+     "type": "string"
+    },
+    "then": {
+     "type": "string"
+    },
+    "verbose": {
+     "type": "boolean"
+    },
+    "x": {
+     "type": "number"
+    },
+    "y": {
+     "type": "number"
+    }
+   },
+   "type": "object"
+  }
+ },
+ {
+  "Name": "browser_type",
+  "Description": "Type into a field by its ref, or by its label or placeholder (target: \"Subject\"), the way a keyboard does. clear (default) replaces; submit presses Enter afterwards; send: true (or submit: \"auto\") sends the message: it clicks the page's Send button when there is one (a mail body takes Enter as a new line), otherwise presses Enter.",
+  "Parameters": {
+   "properties": {
+    "clear": {
+     "type": "boolean"
+    },
+    "label": {
+     "type": "string"
+    },
+    "ref": {
+     "type": "number"
+    },
+    "send": {
+     "type": "boolean"
+    },
+    "submit": {
+     "type": "boolean"
+    },
+    "tabId": {
+     "type": "number"
+    },
+    "target": {
+     "type": "string"
+    },
+    "text": {
+     "type": "string"
+    },
+    "then": {
+     "type": "string"
+    },
+    "verbose": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "text"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "browser_select",
+  "Description": "Choose an option in a dropdown by its ref (or target, the text of the field), by value or visible text.",
+  "Parameters": {
+   "properties": {
+    "ref": {
+     "type": "number"
+    },
+    "tabId": {
+     "type": "number"
+    },
+    "target": {
+     "type": "string"
+    },
+    "then": {
+     "type": "string"
+    },
+    "value": {
+     "type": "string"
+    },
+    "verbose": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "value"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "browser_press",
+  "Description": "Press a key or combination (Enter, Escape, Tab, ArrowDown, Control+a, ...) where the focus is.",
+  "Parameters": {
+   "properties": {
+    "key": {
+     "type": "string"
+    },
+    "tabId": {
+     "type": "number"
+    },
+    "then": {
+     "type": "string"
+    },
+    "verbose": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "key"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "browser_scroll",
+  "Description": "Scroll: direction up, down, top, bottom, or \"to\" with a ref to bring that element into view.",
+  "Parameters": {
+   "properties": {
+    "amount": {
+     "type": "number"
+    },
+    "direction": {
+     "type": "string"
+    },
+    "ref": {
+     "type": "number"
+    },
+    "tabId": {
+     "type": "number"
+    },
+    "then": {
+     "type": "string"
+    },
+    "verbose": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "direction"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "browser_wait",
+  "Description": "Wait up to 10 seconds for a page to settle, then say what is on screen.",
+  "Parameters": {
+   "properties": {
+    "seconds": {
+     "type": "number"
+    },
+    "tabId": {
+     "type": "number"
+    },
+    "then": {
+     "type": "string"
+    },
+    "verbose": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "seconds"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "browser_close_tab",
+  "Description": "Close a tab.",
+  "Parameters": {
+   "properties": {
+    "tabId": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "tabId"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "browser_tab_actions",
+  "Description": "Manage one tab: op pin, unpin, mute, unmute, duplicate, reload, discard, move (index, windowId) or zoom (zoom: 1 is normal).",
+  "Parameters": {
+   "properties": {
+    "index": {
+     "type": "number"
+    },
+    "op": {
+     "type": "string"
+    },
+    "tabId": {
+     "type": "number"
+    },
+    "windowId": {
+     "type": "number"
+    },
+    "zoom": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "op",
+    "tabId"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "browser_windows",
+  "Description": "Windows: op list, create, focus, state (normal, minimized, maximized, fullscreen), resize or close.",
+  "Parameters": {
+   "properties": {
+    "height": {
+     "type": "number"
+    },
+    "left": {
+     "type": "number"
+    },
+    "op": {
+     "type": "string"
+    },
+    "state": {
+     "type": "string"
+    },
+    "top": {
+     "type": "number"
+    },
+    "url": {
+     "type": "string"
+    },
+    "width": {
+     "type": "number"
+    },
+    "windowId": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "op"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "browser_tab_groups",
+  "Description": "Chrome's tab groups: op list, add, update or ungroup.",
+  "Parameters": {
+   "properties": {
+    "collapsed": {
+     "type": "boolean"
+    },
+    "color": {
+     "type": "string"
+    },
+    "groupId": {
+     "type": "number"
+    },
+    "op": {
+     "type": "string"
+    },
+    "tabIds": {
+     "items": {
+      "type": "number"
+     },
+     "type": "array"
+    },
+    "title": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "op"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "browser_bookmarks",
+  "Description": "Bookmarks: op search, recent, tree, add, update or remove.",
+  "Parameters": {
+   "properties": {
+    "depth": {
+     "type": "number"
+    },
+    "id": {
+     "type": "string"
+    },
+    "limit": {
+     "type": "number"
+    },
+    "op": {
+     "type": "string"
+    },
+    "parentId": {
+     "type": "string"
+    },
+    "q": {
+     "type": "string"
+    },
+    "title": {
+     "type": "string"
+    },
+    "url": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "op"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "browser_history",
+  "Description": "History: op search (q, days, limit) or delete (url).",
+  "Parameters": {
+   "properties": {
+    "days": {
+     "type": "number"
+    },
+    "limit": {
+     "type": "number"
+    },
+    "op": {
+     "type": "string"
+    },
+    "q": {
+     "type": "string"
+    },
+    "url": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "op"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "browser_downloads",
+  "Description": "Downloads: op list, start, cancel, pause, resume, show or open.",
+  "Parameters": {
+   "properties": {
+    "filename": {
+     "type": "string"
+    },
+    "id": {
+     "type": "number"
+    },
+    "limit": {
+     "type": "number"
+    },
+    "op": {
+     "type": "string"
+    },
+    "q": {
+     "type": "string"
+    },
+    "url": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "op"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "browser_recently_closed",
+  "Description": "Recently closed tabs and windows: op list or restore.",
+  "Parameters": {
+   "properties": {
+    "limit": {
+     "type": "number"
+    },
+    "op": {
+     "type": "string"
+    },
+    "sessionId": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "op"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "fs_list",
+  "Description": "List a folder on this computer (default: the home folder). depth up to 6 goes into subfolders. Paths: ~ is home, a relative path is relative to home.",
+  "Parameters": {
+   "properties": {
+    "depth": {
+     "type": "number"
+    },
+    "path": {
+     "type": "string"
+    }
+   },
+   "type": "object"
+  }
+ },
+ {
+  "Name": "fs_stat",
+  "Description": "Whether a file or folder exists, its type, size and modified time.",
+  "Parameters": {
+   "properties": {
+    "path": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "path"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "fs_read",
+  "Description": "Read a file on this computer: text (utf8) or base64 for binary; limit in bytes (default 1 MB, at most 16 MB) with offset to read on. A file you read a moment ago that has not changed is not sent again (a short note says so); fresh: true sends it anyway.",
+  "Parameters": {
+   "properties": {
+    "encoding": {
+     "type": "string"
+    },
+    "fresh": {
+     "type": "boolean"
+    },
+    "limit": {
+     "type": "number"
+    },
+    "offset": {
+     "type": "number"
+    },
+    "path": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "path"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "fs_write",
+  "Description": "Write a file on this computer (replaces it, or append: true adds to the end). Parent folders are created. encoding utf8 or base64.",
+  "Parameters": {
+   "properties": {
+    "append": {
+     "type": "boolean"
+    },
+    "content": {
+     "type": "string"
+    },
+    "createDirs": {
+     "type": "boolean"
+    },
+    "encoding": {
+     "type": "string"
+    },
+    "path": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "path",
+    "content"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "fs_mkdir",
+  "Description": "Make a folder, with its parents.",
+  "Parameters": {
+   "properties": {
+    "path": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "path"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "fs_move",
+  "Description": "Move or rename a file or folder.",
+  "Parameters": {
+   "properties": {
+    "from": {
+     "type": "string"
+    },
+    "overwrite": {
+     "type": "boolean"
+    },
+    "to": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "from",
+    "to"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "fs_delete",
+  "Description": "Delete a file or folder (recursive: true for a folder with contents). It cannot be undone, and it refuses the filesystem root and the home folder.",
+  "Parameters": {
+   "properties": {
+    "path": {
+     "type": "string"
+    },
+    "recursive": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "path"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "shell_run",
+  "Description": "Run a command on this computer and wait for it: sh -c on Linux and macOS, PowerShell on Windows (shell: cmd, bash, sh or powershell to choose). Returns exitCode, stdout and stderr. timeoutSec defaults to 60 (at most 3600). Not a terminal: programs that need a TTY, or ask for a password, will not work. The command runs inside `sh -c`, so `pkill -f \u003cpattern\u003e` also matches that shell and kills it (exitCode -1, nothing after it runs): use `pkill -x name`, or a bracket trick such as `pkill -f \"[s]erver.py\"`.",
+  "Parameters": {
+   "properties": {
+    "command": {
+     "type": "string"
+    },
+    "cwd": {
+     "type": "string"
+    },
+    "env": {
+     "additionalProperties": {
+      "type": "string"
+     },
+     "type": "object"
+    },
+    "shell": {
+     "type": "string"
+    },
+    "timeoutSec": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "command"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "shell_start",
+  "Description": "Start a long-running command in the background and get an id. Read its output with shell_read, send it input with shell_write, end it with shell_stop.",
+  "Parameters": {
+   "properties": {
+    "command": {
+     "type": "string"
+    },
+    "cwd": {
+     "type": "string"
+    },
+    "env": {
+     "additionalProperties": {
+      "type": "string"
+     },
+     "type": "object"
+    },
+    "shell": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "command"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "shell_read",
+  "Description": "The output of a background command since a position (start at 0, then pass the returned next), and whether it still runs.",
+  "Parameters": {
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "since": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "id"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "shell_write",
+  "Description": "Send text to a background command's standard input (add \\n yourself); closeStdin: true ends its input.",
+  "Parameters": {
+   "properties": {
+    "closeStdin": {
+     "type": "boolean"
+    },
+    "id": {
+     "type": "string"
+    },
+    "input": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "id",
+    "input"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "shell_stop",
+  "Description": "Stop a background command and everything it started.",
+  "Parameters": {
+   "properties": {
+    "id": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "id"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "shell_list",
+  "Description": "The background commands: id, command, pid, whether they run.",
+  "Parameters": {
+   "properties": {},
+   "type": "object"
+  }
+ },
+ {
+  "Name": "browser_act",
+  "Description": "Do a goal written in words in the person's browser (\"fill the contact form with these details\"): it looks at the page, asks a language model for the next step, does it, and repeats (at most maxSteps, default 12). Needs a model configured on this computer (ZOD_DAEMON_LLM_URL, _KEY, _MODEL); the page's text is sent to it. Steps that send, post, pay or delete are NOT done unless allowSend is true: the call stops and names the step. Prefer browser_batch or a recipe when you know the steps.",
+  "Parameters": {
+   "properties": {
+    "allowSend": {
+     "type": "boolean"
+    },
+    "goal": {
+     "type": "string"
+    },
+    "maxSteps": {
+     "type": "number"
+    },
+    "tabId": {
+     "type": "number"
+    },
+    "url": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "goal"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "computer_act",
+  "Description": "Do a goal written in words in an application on this computer (\"open the Settings window and switch on dark mode\"). Zod's decision model chooses each step among the named controls of the window (computer_controls) and does it with computer_click / computer_type / computer_key; failed steps are retried, \"done\" is checked against the window, and anything that sends, pays or deletes stops unless allowSend is true. Needs the decision model (Settings \u003e Models).",
+  "Parameters": {
+   "properties": {
+    "allowSend": {
+     "type": "boolean"
+    },
+    "goal": {
+     "type": "string"
+    },
+    "maxSteps": {
+     "type": "number"
+    },
+    "window": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "goal"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "browser_upload",
+  "Description": "Put a file (an absolute path on this computer; several separated by a new line or |) into a web page WITHOUT the operating system's file picker: give the file input's ref, or target (the text of the button or label that opens the picker, for example \"Attach files\"); with neither, the page's file input is used, even a hidden one. Use this instead of clicking the paperclip.",
+  "Parameters": {
+   "properties": {
+    "path": {
+     "type": "string"
+    },
+    "ref": {
+     "type": "number"
+    },
+    "tabId": {
+     "type": "number"
+    },
+    "target": {
+     "type": "string"
+    },
+    "then": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "path"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "browser_batch",
+  "Description": "Run a script in one call: steps in order, with decisions and waits, and one answer. A step is {op: a tool's name without its prefix, ...its arguments}, or a control step: {if: COND, do: [...], else: [...]}, {repeat: N, as: \"i\", do: [...]}, {while: COND, do: [...], max: 20}, {wait: COND, timeoutSec: 10, onTimeout: \"continue\"}, {set: \"name\", value: ANY} (or a step's own set: \"name\" keeps its result), {inc: \"name\"}, {try: [...], catch: [...]} (catch gets $error), {sleep: seconds}, {return: ANY}, {fail: \"message\"}. COND is a text (is it on the page), or {visible}, {gone}, {selector}, {url}, {title}, {eval: a JavaScript expression in the page}, {window: title part}, {focused: title or app part}, {var: \"name\", equals | contains | exists | gt | lt}, {lastOk: true}, {not}, {all: [...]}, {any: [...]}. Use $name, $name.field or ${name} in arguments. Steps follow the tab opened before them; a step may have retry {times, delayMs} and onError: \"continue\". It stops at the first failed step (stopOnError: false carries on), at most 400 steps and timeoutSec (default 120). Only the last screenshot comes back unless screenshots: \"all\". Example: [{\"op\":\"open\",\"url\":\"https://example.com/form\"},{\"op\":\"fill\",\"fields\":[{\"target\":\"Subject\",\"value\":\"Hello\"}]},{\"if\":{\"visible\":\"Attach files\"},\"do\":[{\"op\":\"upload\",\"path\":\"/tmp/a.pdf\",\"target\":\"Attach files\"}]},{\"wait\":{\"visible\":\"a.pdf\"},\"timeoutSec\":15},{\"op\":\"click\",\"target\":\"Send\"},{\"op\":\"screenshot\"}]",
+  "Parameters": {
+   "properties": {
+    "screenshots": {
+     "type": "string"
+    },
+    "steps": {
+     "items": {
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "stopOnError": {
+     "type": "boolean"
+    },
+    "timeoutSec": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "steps"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "computer_batch",
+  "Description": "Run a script in one call: steps in order, with decisions and waits, and one answer. A step is {op: a tool's name without its prefix, ...its arguments}, or a control step: {if: COND, do: [...], else: [...]}, {repeat: N, as: \"i\", do: [...]}, {while: COND, do: [...], max: 20}, {wait: COND, timeoutSec: 10, onTimeout: \"continue\"}, {set: \"name\", value: ANY} (or a step's own set: \"name\" keeps its result), {inc: \"name\"}, {try: [...], catch: [...]} (catch gets $error), {sleep: seconds}, {return: ANY}, {fail: \"message\"}. COND is a text (is it on the page), or {visible}, {gone}, {selector}, {url}, {title}, {eval: a JavaScript expression in the page}, {window: title part}, {focused: title or app part}, {var: \"name\", equals | contains | exists | gt | lt}, {lastOk: true}, {not}, {all: [...]}, {any: [...]}. Use $name, $name.field or ${name} in arguments. Steps follow the tab opened before them; a step may have retry {times, delayMs} and onError: \"continue\". It stops at the first failed step (stopOnError: false carries on), at most 400 steps and timeoutSec (default 120). Only the last screenshot comes back unless screenshots: \"all\". Example: [{\"op\":\"click\",\"x\":100,\"y\":200},{\"op\":\"key\",\"key\":\"ctrl+l\"},{\"op\":\"type\",\"text\":\"/tmp/a.pdf\"},{\"op\":\"key\",\"key\":\"Return\"},{\"wait\":{\"window\":\"Open File\"},\"onTimeout\":\"continue\",\"timeoutSec\":3},{\"op\":\"screenshot\",\"maxWidth\":1000}]",
+  "Parameters": {
+   "properties": {
+    "screenshots": {
+     "type": "string"
+    },
+    "steps": {
+     "items": {
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "stopOnError": {
+     "type": "boolean"
+    },
+    "timeoutSec": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "steps"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "computer_screenshot",
+  "Description": "An identical picture to your last one is not sent again (a short note says so; fresh: true sends it). A picture of the person's whole screen (to click on what you see in a shrunken picture, pass space: \"shot\" to the click, move, drag or scroll with the picture's own pixel coordinates: no arithmetic) (every app, not just Chrome), as an image. Returns it in the screen's own pixels (see computer_screen_size) unless maxWidth makes it smaller; the result says its scale. x, y, width, height take just that part of the screen. format jpeg (default) or png. The first time on a Wayland desktop the person may have to approve a one-time permission dialog.",
+  "Parameters": {
+   "properties": {
+    "format": {
+     "type": "string"
+    },
+    "fresh": {
+     "type": "boolean"
+    },
+    "height": {
+     "type": "number"
+    },
+    "maxWidth": {
+     "type": "number"
+    },
+    "quality": {
+     "type": "number"
+    },
+    "region": {
+     "items": {
+      "type": "number"
+     },
+     "type": "array"
+    },
+    "width": {
+     "type": "number"
+    },
+    "window": {
+     "type": "string"
+    },
+    "x": {
+     "type": "number"
+    },
+    "y": {
+     "type": "number"
+    }
+   },
+   "type": "object"
+  }
+ },
+ {
+  "Name": "computer_screen_size",
+  "Description": "The screen's size in the pixels every computer_* tool uses (0,0 is the top left), the display scale, where the pointer was last put, and what does the screenshots and the input on this computer (and what is missing).",
+  "Parameters": {
+   "properties": {},
+   "type": "object"
+  }
+ },
+ {
+  "Name": "computer_move",
+  "Description": "Move the mouse pointer to a point of the screen.",
+  "Parameters": {
+   "properties": {
+    "shotId": {
+     "type": "string"
+    },
+    "space": {
+     "type": "string"
+    },
+    "then": {
+     "type": "string"
+    },
+    "window": {
+     "type": "string"
+    },
+    "x": {
+     "type": "number"
+    },
+    "y": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "x",
+    "y"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "computer_click",
+  "Description": "Click the mouse, at x, y (the pointer goes there first) or where the pointer is. button left (default), right or middle; double: true double-clicks, triple: true triple-clicks (selects a line). modifiers is keys held during the click, for example \"ctrl\" or \"shift+ctrl\".",
+  "Parameters": {
+   "properties": {
+    "button": {
+     "type": "string"
+    },
+    "double": {
+     "type": "boolean"
+    },
+    "modifiers": {
+     "type": "string"
+    },
+    "name": {
+     "type": "string"
+    },
+    "role": {
+     "type": "string"
+    },
+    "shotId": {
+     "type": "string"
+    },
+    "space": {
+     "type": "string"
+    },
+    "then": {
+     "type": "string"
+    },
+    "triple": {
+     "type": "boolean"
+    },
+    "window": {
+     "type": "string"
+    },
+    "x": {
+     "type": "number"
+    },
+    "y": {
+     "type": "number"
+    }
+   },
+   "type": "object"
+  }
+ },
+ {
+  "Name": "computer_drag",
+  "Description": "Press the mouse at one point, move to another and let go: drag and drop, selecting text, moving a window or a slider.",
+  "Parameters": {
+   "properties": {
+    "button": {
+     "type": "string"
+    },
+    "fromX": {
+     "type": "number"
+    },
+    "fromY": {
+     "type": "number"
+    },
+    "modifiers": {
+     "type": "string"
+    },
+    "shotId": {
+     "type": "string"
+    },
+    "space": {
+     "type": "string"
+    },
+    "then": {
+     "type": "string"
+    },
+    "toX": {
+     "type": "number"
+    },
+    "toY": {
+     "type": "number"
+    },
+    "window": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "fromX",
+    "fromY",
+    "toX",
+    "toY"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "computer_type",
+  "Description": "Type text with the keyboard into whatever has the focus (a new line is Enter). Click the field first. delayMs is the pause between keys (default 8). For a key combination or a special key use computer_key.",
+  "Parameters": {
+   "properties": {
+    "delayMs": {
+     "type": "number"
+    },
+    "into": {
+     "type": "string"
+    },
+    "text": {
+     "type": "string"
+    },
+    "then": {
+     "type": "string"
+    },
+    "window": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "text"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "computer_key",
+  "Description": "Press a key or a combination: \"Return\", \"Escape\", \"ctrl+l\", \"alt+Tab\", \"ctrl+shift+t\", \"super\", \"F5\", \"Page_Down\", \"ctrl+a\". Several presses in a row can be separated by spaces (\"Tab Tab Return\"). repeat presses it that many times.",
+  "Parameters": {
+   "properties": {
+    "key": {
+     "type": "string"
+    },
+    "repeat": {
+     "type": "number"
+    },
+    "then": {
+     "type": "string"
+    },
+    "window": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "key"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "computer_pick_file",
+  "Description": "Finish a native file dialog that is open on screen (the one a paperclip, Upload or Save button opened): types the full path of the file and confirms. On Linux and macOS, in one call. Prefer browser_upload when the page has a file input; use this when a real dialog is already showing. save: true for a Save dialog (the file need not exist yet). Ends with a screenshot.",
+  "Parameters": {
+   "properties": {
+    "path": {
+     "type": "string"
+    },
+    "save": {
+     "type": "boolean"
+    },
+    "then": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "path"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "computer_mouse",
+  "Description": "Input goes to the window that has the focus. Press or release a mouse button on its own (action down or up; button left, right or middle; x, y first moves the pointer there). For gestures computer_drag cannot do: hold, move with computer_move, look with computer_screenshot, then release. Always release what you pressed.",
+  "Parameters": {
+   "properties": {
+    "action": {
+     "type": "string"
+    },
+    "button": {
+     "type": "string"
+    },
+    "shotId": {
+     "type": "string"
+    },
+    "space": {
+     "type": "string"
+    },
+    "then": {
+     "type": "string"
+    },
+    "window": {
+     "type": "string"
+    },
+    "x": {
+     "type": "number"
+    },
+    "y": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "action"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "computer_wait",
+  "Description": "Wait up to 10 seconds (a dialog opening, a page loading), then look with computer_screenshot.",
+  "Parameters": {
+   "properties": {
+    "seconds": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "seconds"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "computer_scroll",
+  "Description": "Turn the mouse wheel at x, y (or where the pointer is): direction up, down, left or right; amount in wheel steps (default 3).",
+  "Parameters": {
+   "properties": {
+    "amount": {
+     "type": "number"
+    },
+    "direction": {
+     "type": "string"
+    },
+    "shotId": {
+     "type": "string"
+    },
+    "space": {
+     "type": "string"
+    },
+    "then": {
+     "type": "string"
+    },
+    "window": {
+     "type": "string"
+    },
+    "x": {
+     "type": "number"
+    },
+    "y": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "direction"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "computer_controls",
+  "Description": "The controls of a window (the focused one by default, or by part of its title): the role and accessible name of each visible button, field, link and menu item, in reading order. Click one with computer_click {name}. (Where the desktop has no accessibility bus, you are told.)",
+  "Parameters": {
+   "properties": {
+    "window": {
+     "type": "string"
+    }
+   },
+   "type": "object"
+  }
+ },
+ {
+  "Name": "computer_windows",
+  "Description": "The windows on the screen: id, app, title, focused, position and size. The focused one is where keys and typing go. (Where the desktop does not say, you are told, not guessed.)",
+  "Parameters": {
+   "properties": {},
+   "type": "object"
+  }
+ },
+ {
+  "Name": "computer_focus",
+  "Description": "Bring a window to the front and give it the focus: by part of its title, its app name, or its id from computer_windows. Says which window really has the focus afterwards.",
+  "Parameters": {
+   "properties": {
+    "app": {
+     "type": "string"
+    },
+    "id": {
+     "type": "string"
+    },
+    "title": {
+     "type": "string"
+    }
+   },
+   "type": "object"
+  }
+ },
+ {
+  "Name": "gmail_send",
+  "Description": "Write a Gmail message in the person's own Gmail: to, subject, body, attachments (a list of absolute file paths). It is sent ONLY when send is true; otherwise it stays an open draft in a tab for the person to read. Returns what Gmail showed as evidence (the attachment names, \"Message sent\").",
+  "Parameters": {
+   "properties": {
+    "attachments": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "body": {
+     "type": "string"
+    },
+    "send": {
+     "type": "boolean"
+    },
+    "subject": {
+     "type": "string"
+    },
+    "tabId": {
+     "type": "number"
+    },
+    "to": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "to",
+    "subject",
+    "body"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "instagram_dm",
+  "Description": "Open the Instagram conversation with a user (instagram.com handle, no @), type the message once into the box and send it when send is true. Verifies the text is in the box exactly once before sending.",
+  "Parameters": {
+   "properties": {
+    "images": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "send": {
+     "type": "boolean"
+    },
+    "text": {
+     "type": "string"
+    },
+    "url": {
+     "type": "string"
+    },
+    "user": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "user",
+    "text"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "whatsapp_send",
+  "Description": "Open WhatsApp Web's chat with a phone number (digits, with country code) with the text typed in, and send it when send is true.",
+  "Parameters": {
+   "properties": {
+    "phone": {
+     "type": "string"
+    },
+    "send": {
+     "type": "boolean"
+    },
+    "text": {
+     "type": "string"
+    },
+    "url": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "phone",
+    "text"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "linkedin_message",
+  "Description": "Open a LinkedIn profile (its address), press Message, type the text once, and send it when send is true.",
+  "Parameters": {
+   "properties": {
+    "profile": {
+     "type": "string"
+    },
+    "send": {
+     "type": "boolean"
+    },
+    "text": {
+     "type": "string"
+    },
+    "url": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "profile",
+    "text"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "run_script",
+  "Description": "Run a script of browser AND desktop steps in one call, with if / else, repeat, while, wait-until, variables and try / catch, so a whole task (open, check, fill, upload, wait, confirm, handle a dialog) is one round trip. Steps are tools (op: click, computer_key, ...) or control steps. A step is {op: a tool's name without its prefix, ...its arguments}, or a control step: {if: COND, do: [...], else: [...]}, {repeat: N, as: \"i\", do: [...]}, {while: COND, do: [...], max: 20}, {wait: COND, timeoutSec: 10, onTimeout: \"continue\"}, {set: \"name\", value: ANY} (or a step's own set: \"name\" keeps its result), {inc: \"name\"}, {try: [...], catch: [...]} (catch gets $error), {sleep: seconds}, {return: ANY}, {fail: \"message\"}. COND is a text (is it on the page), or {visible}, {gone}, {selector}, {url}, {title}, {eval: a JavaScript expression in the page}, {window: title part}, {focused: title or app part}, {var: \"name\", equals | contains | exists | gt | lt}, {lastOk: true}, {not}, {all: [...]}, {any: [...]}. Use $name, $name.field or ${name} in arguments. Steps follow the tab opened before them; a step may have retry {times, delayMs} and onError: \"continue\". It stops at the first failed step (stopOnError: false carries on), at most 400 steps and timeoutSec (default 120). Only the last screenshot comes back unless screenshots: \"all\".",
+  "Parameters": {
+   "properties": {
+    "screenshots": {
+     "type": "string"
+    },
+    "steps": {
+     "items": {
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "stopOnError": {
+     "type": "boolean"
+    },
+    "timeoutSec": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "steps"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "browser_settle",
+  "Description": "Wait until the page is quiet instead of for a fixed number of seconds: loaded, its text unchanged for quietMs (default 700), no request in flight and no timer of up to 5 s waiting to fire (it counts those in the tabs you work in, from the moment you first act in or open the tab; a timer set before that is not seen). Up to timeoutSec (default 10, at most 20). Use it after a click that loads something.",
+  "Parameters": {
+   "properties": {
+    "quietMs": {
+     "type": "number"
+    },
+    "tabId": {
+     "type": "number"
+    },
+    "then": {
+     "type": "string"
+    },
+    "timeoutSec": {
+     "type": "number"
+    }
+   },
+   "type": "object"
+  }
+ },
+ {
+  "Name": "web_fetch",
+  "Description": "Read a web page as plain text (title and text, up to maxChars, default 20000). Public addresses only. The same request within 90 seconds is answered from the first; fresh: true asks the web again.",
+  "Parameters": {
+   "properties": {
+    "fresh": {
+     "type": "boolean"
+    },
+    "maxChars": {
+     "type": "number"
+    },
+    "url": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "url"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "Name": "web_search",
+  "Description": "Search the web (DuckDuckGo): titles, addresses and snippets. Then use web_fetch on the one that looks right. The same search within 90 seconds is answered from the first; fresh: true asks again.",
+  "Parameters": {
+   "properties": {
+    "fresh": {
+     "type": "boolean"
+    },
+    "limit": {
+     "type": "number"
+    },
+    "query": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "query"
+   ],
+   "type": "object"
+  }
+ }
+]

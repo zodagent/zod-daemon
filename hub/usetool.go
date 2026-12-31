@@ -10,6 +10,9 @@ import (
 	"time"
 )
 
+// lookFiles are the file tools that only look.
+var lookFiles = setOf("fs_list", "fs_stat", "fs_read")
+
 var reNonWord = regexp.MustCompile(`\W`)
 
 // ToolRunner is implemented by a writer that keeps tools of its own (the step API): a call to one is handed back to the caller, and the hub's gate does not ask the owner about it
@@ -126,7 +129,7 @@ func (r *run) useTool(call ToolCall) string {
 		sj, _ := json.Marshal(shown)
 		r.journal(fmt.Sprintf("%s %s %s -> %s", verb, call.Name, clipMore(string(sj), 100), clipMore(reSpace.ReplaceAllString(said, " "), 120)))
 		if ok {
-			return clipMore(said, resultKeep)
+			return r.keep(id, said)
 		}
 		return "Error: " + clipMore(said, resultKeep)
 	}
@@ -162,6 +165,9 @@ func (r *run) useTool(call ToolCall) string {
 		return end(false, call.Name+" is not available in the daemon's hub yet", nil)
 	}
 	scoped, bad := scopeCall(call.Name, args, str(r.settings["workFolder"]))
+	if p := str(args["path"]); bad != "" && truthy(r.settings["yolo"]) && lookFiles[call.Name] && (reAbs.MatchString(p) || strings.HasPrefix(p, "~")) {
+		scoped, bad = args, "" // Auto mode: looking at a place named in full is not held to the folder; writing, moving and deleting are
+	}
 	if bad != "" {
 		return end(false, bad, nil)
 	}
@@ -176,6 +182,9 @@ func (r *run) useTool(call ToolCall) string {
 	x := map[string]any{}
 	if res.Image != "" {
 		x["image"] = res.Image
+	}
+	if why := scriptFailed(call.Name, res.Text); res.OK && why != "" {
+		return end(false, why+"\n"+clipRunes(res.Text, 1500), x)
 	}
 	return end(res.OK, helpful(call.Name, res), x)
 }
@@ -309,7 +318,13 @@ func (r *run) toolsFor() []ToolDef {
 		tools = append(mcp, tools...)
 	}
 	if o, ok := r.ex.writer.(ToolOwner); ok {
-		tools = append(tools, o.OwnedTools()...)
+		own := o.OwnedTools()
+		tools = append(tools, own...)
+		r.mu.Lock()
+		for i := 0; i < len(own) && i < 12; i++ { // what the caller brought along is always on offer
+			r.pinned = append(r.pinned, own[i].Name)
+		}
+		r.mu.Unlock()
 	}
 	if r.ex.only != nil {
 		var keep []ToolDef

@@ -107,6 +107,7 @@ func (d *Daemon) callToolShaped(ctx context.Context, name string, args map[strin
 			}
 		}
 		if name == "browser_eval" {
+			evalCode(a)
 			if code, ok := a["code"].(string); ok {
 				a["code"] = implicitReturn(code)
 			}
@@ -507,6 +508,58 @@ func trimAfter(v map[string]any) {
 	v["after"] = short
 }
 
+// opAlias: names models give to an op that means only one thing. Refusing them cost a round for nothing.
+var opAlias = map[string]string{
+	"tab_select": "browser_activate", "select_tab": "browser_activate", "activate_tab": "browser_activate", "focus_tab": "browser_activate", "switch_tab": "browser_activate",
+	"tab_switch": "browser_activate", "use_tab": "browser_activate", "switch": "browser_activate", "tabs_list": "browser_tabs", "list_tabs": "browser_tabs", "get_tabs": "browser_tabs",
+	"get_open_tabs": "browser_tabs", "computer_get_open_tabs": "browser_tabs", "goto": "browser_navigate", "go": "browser_navigate", "read": "browser_snapshot", "read_page": "browser_snapshot",
+	"evaluate": "browser_eval", "js": "browser_eval", "script": "browser_eval", "execute_js": "browser_eval", "close": "browser_close_tab", "keypress": "browser_press", "input": "browser_type",
+}
+
+// wordForm turns {"click": {"ref": 17}} and {"click": "Send"} into {"op": "click", ...}: the same step in the other way people write it. Only for ops that are no script word.
+var wordForm = map[string]string{"click": "target", "type": "text", "press": "key", "eval": "code", "navigate": "url", "open": "url", "snapshot": "", "scroll": "direction", "find": "query", "activate": "tabId"}
+
+func opForm(sm map[string]any) map[string]any {
+	if sm["op"] != nil || sm["tool"] != nil {
+		return sm
+	}
+	for op, main := range wordForm {
+		v, ok := sm[op]
+		if !ok {
+			continue
+		}
+		out := map[string]any{"op": op}
+		for k, x := range sm {
+			if k != op {
+				out[k] = x
+			}
+		}
+		if m, isMap := v.(map[string]any); isMap {
+			for k, x := range m {
+				out[k] = x
+			}
+		} else if main != "" {
+			out[main] = v
+		}
+		return out
+	}
+	return sm
+}
+
+// evalCode: the script of browser_eval under another name ("expr", "script", "value") ran as nothing and answered null, which reads as "the page has no text".
+func evalCode(a map[string]any) {
+	if s, _ := a["code"].(string); s != "" {
+		return
+	}
+	for _, k := range []string{"expr", "expression", "script", "js", "javascript", "value"} {
+		if s, _ := a[k].(string); s != "" {
+			a["code"] = s
+			delete(a, k)
+			return
+		}
+	}
+}
+
 // batchResult is a batch's answer: the text of every step, then the pictures its steps took.
 type batchResult struct {
 	Text   any
@@ -535,7 +588,10 @@ func batchTool(op, group string) (string, error) {
 			return p + op, nil
 		}
 	}
-	return "", fmt.Errorf("no tool %q (an op is a tool's name, like click or computer_key)", op)
+	if t := opAlias[strings.TrimPrefix(strings.ToLower(op), "browser_")]; t != "" {
+		return t, nil
+	}
+	return "", fmt.Errorf("no tool %q (an op is a tool's name, like click or computer_key; for the browser: tabs, activate, open, navigate, snapshot, find, click, type, press, eval, scroll, wait_for, close_tab)", op)
 }
 
 // takesTab says whether a tool works in a tab it can be told (not opening one, and not the computer's).

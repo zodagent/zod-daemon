@@ -86,6 +86,9 @@ type DState struct {
 	Pinned       []string
 	CanPlan      bool
 	Checklist    string
+	Earlier      []Step   // what the turns before this one did: background, never this run's own steps
+	Tabs         []tabRef // the browser's tabs as last listed in this run
+	Auto         bool     // nobody is to be asked
 }
 
 // Decision is one cycle's outcome. Op is call, answer, ask or defer (not sure: the chat model, which has the tools, is consulted).
@@ -356,13 +359,17 @@ func scoreText(a map[string]answer) string {
 
 // ── the questions of one cycle ──────────────────────────────────────────────────────────────────────────────────────────
 
-type qflags struct{ Did, Memory, Injection, Screen, Plan bool }
+type qflags struct{ Did, Memory, Injection, Screen, Plan, Auto bool }
 
 func (d *Decider) questions(offered []ToolDef, f qflags) map[string]any {
 	t := theTexts()
 	out := map[string]any{}
 	for k, q := range t.Questions {
 		switch k {
+		case "needs_person", "can_continue":
+			if f.Auto {
+				continue
+			}
 		case "unverified_done":
 			if !f.Did {
 				continue
@@ -389,6 +396,9 @@ func (d *Decider) questions(offered []ToolDef, f qflags) map[string]any {
 			if f.Screen {
 				crit["ask"] = t.AskWithScreen
 			}
+			if f.Auto { // nobody is there to answer: a missing detail is chosen, not asked for
+				delete(crit, "ask")
+			}
 			if f.Plan {
 				crit["plan"] = t.PlanChoice
 			}
@@ -404,36 +414,6 @@ func (d *Decider) questions(offered []ToolDef, f qflags) map[string]any {
 		}
 	}
 	return out
-}
-
-// shortlist is at most n tools: Zod's own and the ones searched for first, then those matching the request or the recent steps, then the rest in order.
-func (d *Decider) shortlist(tools []ToolDef, text string, history []Step, n int, pinned []string) []ToolDef {
-	if len(tools) <= n {
-		return tools
-	}
-	var fixed, rest []ToolDef
-	isPinned := map[string]bool{}
-	for _, p := range pinned {
-		isPinned[p] = true
-	}
-	for _, t := range tools {
-		if (d.isOwn != nil && d.isOwn(t.Name)) || isPinned[t.Name] {
-			fixed = append(fixed, t)
-		} else {
-			rest = append(rest, t)
-		}
-	}
-	var gists []string
-	for _, h := range history {
-		gists = append(gists, h.Gist)
-	}
-	words := wordsOf(text + " " + strings.Join(gists, " "))
-	scored := rankTools(rest, words, history)
-	keep := max(8, n-len(fixed))
-	if len(scored) > keep {
-		scored = scored[:keep]
-	}
-	return append(fixed, scored...)
 }
 
 var reWord3 = regexp.MustCompile(`[a-z]{3,}`)
@@ -453,9 +433,9 @@ func scoreTool(t ToolDef, words map[string]bool, history []Step) float64 {
 			s += 2
 		}
 	}
-	for _, w := range regexp.MustCompile(`[a-z]{4,}`).FindAllString(strings.ToLower(t.Description), -1) {
-		if words[w] {
-			s += 0.25
+	for w := range wordsOf(t.Description) { // each word once: a long description must not win by repeating one
+		if len(w) >= 4 && words[w] {
+			s += 0.5
 		}
 	}
 	for _, h := range history {
@@ -467,29 +447,10 @@ func scoreTool(t ToolDef, words map[string]bool, history []Step) float64 {
 	return s
 }
 
-// rankTools orders tools best first (stable: ties keep their order).
-func rankTools(tools []ToolDef, words map[string]bool, history []Step) []ToolDef {
-	type sc struct {
-		t ToolDef
-		s float64
-		i int
-	}
-	l := make([]sc, len(tools))
-	for i, t := range tools {
-		l[i] = sc{t, scoreTool(t, words, history), i}
-	}
-	sort.SliceStable(l, func(a, b int) bool { return l[a].s > l[b].s })
-	out := make([]ToolDef, len(l))
-	for i, x := range l {
-		out[i] = x.t
-	}
-	return out
-}
-
 // Decide is one cycle: one decision, or nil when the model gave no usable answer (the caller says so and falls back). readsOnly names the tools that only look and need no arguments,
 // which may run beside the chosen one.
 func (d *Decider) Decide(ctx context.Context, st DState, tools []ToolDef, readsOnly func(string) bool) (*Decision, error) {
-	offered := d.shortlist(tools, st.Objective, st.History, 24, st.Pinned)
+	offered := d.shortlist(tools, said(st), st.History, shortN, st.Pinned)
 	hist := st.History
 	if len(hist) > 8 {
 		hist = hist[len(hist)-8:]
@@ -506,7 +467,10 @@ func (d *Decider) Decide(ctx context.Context, st DState, tools []ToolDef, readsO
 		}
 		talk = append(talk, map[string]any{"role": m.Role, "text": clip(m.Text, n)})
 	}
-	state := map[string]any{"objective": clip(st.Objective, 1500), "conversation": talk, "history": nonNilSteps(hist), "last": st.Last, "mode": st.Mode}
+	state := map[string]any{"objective": clip(st.Objective, 1500), "conversation": talk, "history": nonNilSteps(hist), "last": st.Last, "mode": st.Mode, "now": time.Now().Format("2006-01-02 15:04 Monday")}
+	if len(st.Earlier) > 0 {
+		state["earlier_turns"] = st.Earlier
+	}
 	if st.Screen != "" {
 		state["screen"] = clip(st.Screen, 1500)
 	}
@@ -515,7 +479,7 @@ func (d *Decider) Decide(ctx context.Context, st DState, tools []ToolDef, readsO
 	}
 	sb, _ := json.Marshal(state)
 	ask := func() map[string]any {
-		return d.questions(offered, qflags{Did: st.Did, Memory: !st.Did && !st.Recalled, Injection: st.Last != nil && st.Last.Outside, Screen: st.Screen != "", Plan: st.CanPlan})
+		return d.questions(offered, qflags{Did: st.Did, Memory: !st.Did && !st.Recalled, Injection: st.Last != nil && st.Last.Outside, Screen: st.Screen != "", Plan: st.CanPlan, Auto: st.Auto})
 	}
 	ans, err := d.post(ctx, map[string]any{"model": d.Model, "state": string(sb), "questions": ask()})
 	if err != nil && d.spec() != nil && reRefused.MatchString(err.Error()) {
@@ -682,7 +646,7 @@ func (d *Decider) extractArgs(ctx context.Context, tool ToolDef, st DState) *arg
 		wanted = wanted[:8]
 	}
 	if len(wanted) == 0 {
-		return nil
+		return argsFromAnswers(nil, required, nil)
 	}
 	unsupportedMu.Lock()
 	no := unsupported[d.Model]
@@ -806,48 +770,68 @@ func argsFromAnswers(wanted []prop, required map[string]bool, ans map[string]ans
 	return &argRead{args, missing}
 }
 
-// chooseArgs is for a decision model that answers choices and yes/no but not "extract this": the plain text arguments (a path, an address, a quoted phrase) are CHOSEN among what
-// the request names, with "none of them" always on offer. What it does not choose stays missing, for the chat model to write.
+// chooseArgs is for a decision model that answers choices and yes/no but not "extract this": what can be CHOSEN is chosen (which of the things the request names, one of the values the
+// tool lists, which of the open tabs), with "none of them" always on offer, in one request. What it does not choose is missing when the tool needs it, for the chat model to write.
 func (d *Decider) chooseArgs(ctx context.Context, tool ToolDef, wanted []prop, required map[string]bool, st DState) *argRead {
 	things := notYetUsed(st.Objective, st.History)
 	if len(things) == 0 {
 		things = namedThings(st.Objective)
 	}
-	var strs []prop
+	const none = "(none of these)"
+	qs, req, asked := map[string]any{}, map[string]bool{}, []prop{}
+	for k := range required {
+		req[k] = true
+	}
+	about := fmt.Sprintf("%s (%s)", tool.Name, clip(tool.Description, 300))
 	for _, p := range wanted {
-		if str(p.def["type"]) == "string" && !isEnum(p.def) && reNamedArg.MatchString(p.name) {
-			strs = append(strs, p)
+		crit := map[string]any{}
+		ask := "%s for %s: which of these does the request mean? %q"
+		switch {
+		case !d.Extract:
+			continue
+		case isEnum(p.def):
+			for _, e := range asList(p.def["enum"]) {
+				crit[str(e)] = str(e)
+			}
+			if !required[p.name] {
+				crit[none] = "the request does not say"
+			}
+			ask = "%s for %s: which one does the next step of this request need? %q"
+		case p.name == "tabId" && len(st.Tabs) > 0:
+			for _, t := range st.Tabs {
+				crit[t.ID] = t.Title + " | " + t.URL
+			}
+			crit[none] = "the tab being worked in, or none of these"
+		case str(p.def["type"]) == "string" && reNamedArg.MatchString(p.name) && len(things) > 0:
+			for _, t := range things {
+				crit[t] = t
+			}
+			crit[none] = "the request does not say"
+			req[p.name] = true // the request names things and the tool takes one of them: an unchosen value is missing, not left out for the tool's default
+		default:
+			continue
 		}
+		asked = append(asked, p)
+		qs[p.name] = map[string]any{"type": "choice", "instructions": fmt.Sprintf(ask, p.name, about, clip(st.Objective, 400)), "criteria": crit}
 	}
-	if len(things) == 0 || len(strs) == 0 || !d.Extract {
-		return nil
+	if len(qs) == 0 {
+		return argsFromAnswers(nil, required, nil)
 	}
-	qs := map[string]any{}
-	for _, p := range strs {
-		crit := map[string]any{"(none of these)": "the request does not say"}
-		for _, t := range things {
-			crit[t] = t
-		}
-		qs[p.name] = map[string]any{"type": "choice", "instructions": fmt.Sprintf("%s for %s: which of these does the request mean? %q", p.name, tool.Name, clip(st.Objective, 400)), "criteria": crit}
+	hist := st.History
+	if len(hist) > 5 {
+		hist = hist[len(hist)-5:]
 	}
-	sb, _ := json.Marshal(map[string]any{"request": st.Objective, "capability": tool.Name})
+	sb, _ := json.Marshal(map[string]any{"request": st.Objective, "capability": tool.Name, "history": nonNilSteps(hist)})
 	ans, err := d.post(ctx, map[string]any{"model": d.Model, "state": string(sb), "questions": qs})
 	if err != nil {
 		return nil
 	}
 	for k, a := range ans {
-		if a.Choice == "(none of these)" {
+		if a.Choice == none {
 			delete(ans, k)
 		}
 	}
-	req := map[string]bool{}
-	for k := range required { // the request names things and the tool takes one of them: an unchosen value is missing, not left out for the tool's default
-		req[k] = true
-	}
-	for _, p := range strs {
-		req[p.name] = true
-	}
-	return argsFromAnswers(strs, req, ans)
+	return argsFromAnswers(asked, req, ans)
 }
 
 // ── the gate ────────────────────────────────────────────────────────────────────────────────────────────────────────────

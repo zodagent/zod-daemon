@@ -163,6 +163,7 @@ type replyState struct {
 	shots    []string
 	approved map[string]bool
 	pinned   []string
+	kept     *results // the long answers of its steps, whole
 	planList *PlanList
 	planBook struct{ nodes int }
 }
@@ -201,6 +202,7 @@ type turnTime struct {
 
 func newRun(h *Hub, ctx context.Context, id string, ex runExtra) *run {
 	r := &run{h: h, ctx: ctx, id: id, mid: rid("a"), ex: ex, replyState: &replyState{approved: map[string]bool{}}}
+	r.kept = newResults()
 	r.zod = r.zodTools()
 	return r
 }
@@ -478,6 +480,10 @@ func (r *run) systemPrompt() string {
 	p := chatPrompt(r.decider != nil, r.h.o.Link != nil, truthy(r.settings["planMode"]), truthy(r.settings["subAgent"]), str(r.settings["workFolder"]))
 	if r.ex.persona != "" {
 		p += "\n\nYour role in this chat:\n" + r.ex.persona
+	}
+	p += "\n\n" + nowLine()
+	if truthy(r.settings["yolo"]) && !truthy(r.settings["planMode"]) {
+		p += autoVoice
 	}
 	return p
 }

@@ -205,7 +205,11 @@ func budgetOf(s map[string]any) *budget {
 		}
 		return def
 	}
-	return &budget{began: time.Now(), seconds: within(s["runSeconds"], 20, 3600, 300), calls: within(s["runModelCalls"], 4, 1000, 80), stepsLimit: within(s["runSteps"], 1, 200, 40)}
+	seconds, calls, steps := 300, 80, 40
+	if truthy(s["yolo"]) { // a job that was handed over may take its time: the checks for going in circles end a hopeless one long before this
+		seconds, calls, steps = 1200, 250, 100
+	}
+	return &budget{began: time.Now(), seconds: within(s["runSeconds"], 20, 3600, seconds), calls: within(s["runModelCalls"], 4, 1000, calls), stepsLimit: within(s["runSteps"], 1, 200, steps)}
 }
 
 // over is "" while there is budget left, else what ran out.
@@ -316,6 +320,7 @@ func (r *run) plain(why string, b *budget, from int) error {
 				return r.ctx.Err()
 			}
 		}
+		r.ageResults(r.messages)
 		if n == maxPlainStep-1 {
 			r.stopped("several steps")
 		}
@@ -342,18 +347,30 @@ type loopState struct {
 	mode, objective    string
 	planned            bool
 	messages           []Message
+	tabs               []tabRef          // the browser's tabs as last listed
+	seen               map[string]string // what each call (tool and arguments) returned last
+	rested             map[string]int    // tools that led nowhere, and the step from which they are offered again
+	unformed           int               // calls whose arguments nobody could write
+	lastTool           string
+}
+
+// rest keeps a tool off the list for the next few steps: it repeated itself or failed twice, so another route is due.
+func (ls *loopState) rest(tool string) {
+	if tool != "" && tool != "fs_read" {
+		ls.rested[tool] = len(ls.history) + 3
+	}
 }
 
 // decided runs the loop; the value is the words it ended with (a part's report), and the error ends the run.
 func (r *run) decided(messages []Message, tools []ToolDef, depth int, b *budget) (string, error) {
 	r.messages = messages // (a part of a plan reads its own small context)
-	ls := &loopState{b: b, tools: tools, messages: messages, objective: r.objective(), reroutedAt: -1}
+	ls := &loopState{b: b, tools: tools, messages: messages, objective: r.objective(), reroutedAt: -1, seen: map[string]string{}, rested: map[string]int{}}
 	ls.history = r.journalOf() // what earlier turns of this chat already did
 	ls.before = len(ls.history)
 	ls.conversation = conversationOf(messages)
 	ls.mode = "ask first"
 	if truthy(r.settings["yolo"]) {
-		ls.mode = "auto: runs without asking"
+		ls.mode = "auto: the job is handed over; nothing is asked, a missing detail is chosen"
 	}
 	r.gateObjective, r.gateHistory = ls.objective, &ls.history
 	for step := 0; ; step++ {
@@ -365,11 +382,11 @@ func (r *run) decided(messages []Message, tools []ToolDef, depth int, b *budget)
 			return r.speak(messages, withEvidence(fmt.Sprintf("You stopped at the limit of %s. Say what was done and what is left, and that the person can tell you to go on.", over), ls.history[ls.before:]))
 		}
 		r.compact(false) // results pile up: what no longer fits is summarised before the next decision
-		st := DState{Objective: ls.objective, Conversation: ls.conversation, History: ls.history, Last: ls.last, Did: len(ls.history) > ls.before, Mode: ls.mode, Recalled: ls.recalled,
+		st := DState{Objective: ls.objective, Conversation: ls.conversation, History: ls.history[ls.before:], Earlier: ls.history[:ls.before], Tabs: ls.tabs, Auto: r.auto(), Last: ls.last, Did: len(ls.history) > ls.before, Mode: ls.mode, Recalled: ls.recalled,
 			Rerouted: len(ls.history) == ls.reroutedAt, Screen: r.screen, Pinned: r.pinned,
 			CanPlan:   !ls.planned && depth < planDepth && r.planBook.nodes+2 <= planNodes && len([]rune(ls.objective)) >= planMinChars,
 			Checklist: r.planList.note()}
-		choices := decisionChoices(tools, ls.history[ls.before:])
+		choices := ls.rideOut(decisionChoices(tools, ls.history[ls.before:]))
 		first := r.decideStep(st, choices)
 		if first == nil {
 			if r.quiet {
@@ -400,6 +417,20 @@ func decisionChoices(tools []ToolDef, mine []Step) []ToolDef {
 			continue
 		}
 		out = append(out, t)
+	}
+	return out
+}
+
+// rideOut leaves out the tools that are resting.
+func (ls *loopState) rideOut(tools []ToolDef) []ToolDef {
+	var out []ToolDef
+	for _, t := range tools {
+		if ls.rested[t.Name] <= len(ls.history) {
+			out = append(out, t)
+		}
+	}
+	if len(out) == 0 {
+		return tools
 	}
 	return out
 }
@@ -514,6 +545,7 @@ func (r *run) showChoice(d *Decision) {
 func (r *run) dispatch(ls *loopState, d *Decision, step, depth int) (bool, string, error) {
 	if d.Stuck && ls.reroutes < maxReroutes { // going in circles: take another route before ending
 		ls.reroutes++
+		ls.rest(ls.lastTool)
 		ls.history = append(ls.history, Step{Gist: rerouteNote})
 		ls.reroutedAt = len(ls.history)
 		r.decision(fmt.Sprintf("Going in circles (%s): taking a route not tried yet, %d of %d", d.Why, ls.reroutes, maxReroutes), false, d.MS, "")
@@ -547,6 +579,12 @@ func (r *run) dispatch(ls *loopState, d *Decision, step, depth int) (bool, strin
 	}
 	r.showChoice(d)
 	calls, say := r.callsOf(ls, d, step)
+	if say != "" && r.auto() && ls.unformed < 2 { // nobody to ask: another route
+		ls.unformed++
+		ls.rest(d.Name)
+		ls.history = append(ls.history, Step{Gist: d.Name + " -> failed: its arguments are not known yet; find them with another tool first"})
+		return false, "", r.ctxErr()
+	}
 	if say != "" {
 		text, err := r.speak(ls.messages, say)
 		return true, text, err
@@ -581,16 +619,12 @@ func (r *run) consulted(text string, d *Decision) {
 func (r *run) consult(ls *loopState, d *Decision) (bool, string, error) {
 	ls.consults++
 	r.consulted("Not sure, so consulting the chat model for one step", d)
-	offer := ls.tools
-	if len(d.Candidates) > 1 {
-		offer = nil
-		for _, t := range ls.tools {
-			if contains(d.Candidates, t.Name) {
-				offer = append(offer, t)
-			}
-		}
+	// the whole short list, not only the three the decision model could not choose between: when it is unsure, the right tool is often not among them
+	offer := ls.rideOut(ls.tools)
+	if r.decider != nil {
+		offer = r.decider.shortlist(offer, said(DState{Objective: ls.objective, Conversation: ls.conversation}), ls.history[ls.before:], shortN, append(append([]string(nil), r.pinned...), d.Candidates...))
 	}
-	calls, said, err := r.askChat(ls.messages, offer, "", "Consulting the chat model for one step", false)
+	calls, words, err := r.askChat(ls.messages, offer, "", "Consulting the chat model for one step", false)
 	if err != nil {
 		return true, "", err
 	}
@@ -604,7 +638,7 @@ func (r *run) consult(ls *loopState, d *Decision) (bool, string, error) {
 		}
 	}
 	if len(picked) == 0 {
-		return true, said, nil
+		return true, words, nil
 	}
 	r.took(ls, picked)
 	return false, "", r.ctxErr()
@@ -637,6 +671,13 @@ func (r *run) took(ls *loopState, calls []ToolCall) {
 	for i, c := range calls {
 		ls.messages = append(ls.messages, Message{"role": "tool", "tool_call_id": c.ID, "content": outs[i]})
 		ok := !strings.HasPrefix(outs[i], "Error: ")
+		if ok && c.Name == "browser_tabs" {
+			ls.tabs = tabsIn(outs[i])
+		}
+		if was, again := ls.seen[c.Name+c.Args]; again && was == outs[i] || !ok && ls.lastTool == c.Name && ls.last != nil && !ls.last.OK {
+			ls.rest(c.Name) // the same call with the same answer, or a second failure in a row: something else is next
+		}
+		ls.seen[c.Name+c.Args], ls.lastTool = outs[i], c.Name
 		res := "failed"
 		if ok {
 			res = "ok"
@@ -645,6 +686,7 @@ func (r *run) took(ls *loopState, calls []ToolCall) {
 		ls.last = &Last{OK: ok, Text: clipRunes(outs[i], 300), Outside: ok && fromOutside(c.Name)} // a failure is the tool's own words, not a page's: only content that was read counts as outside
 		ls.outputs = append(ls.outputs, c.Name+": "+ls.last.Text)
 	}
+	r.ageResults(ls.messages)
 	r.messages = ls.messages
 }
 
@@ -657,7 +699,10 @@ func (r *run) callsOf(ls *loopState, d *Decision, step int) ([]ToolCall, string)
 		}
 	}
 	args := d.Args
-	if args == nil || len(d.Missing) > 0 {
+	if d.Name == "tools_search" { // looking for a tool: the request is the query, no model has to rewrite it
+		args, d.Missing = map[string]any{"query": clipRunes(said(DState{Objective: ls.objective, Conversation: ls.conversation}), 400)}, nil
+	}
+	if args == nil || len(d.Missing) > 0 || (tool != nil && wantsWords(*tool, args)) {
 		text := "Consulting the chat model for the arguments of " + d.Name
 		if len(d.Missing) > 0 {
 			text += ": " + strings.Join(d.Missing, ", ")
@@ -686,6 +731,27 @@ func (r *run) callsOf(ls *loopState, d *Decision, step int) ([]ToolCall, string)
 	return calls, ""
 }
 
+// lookers need nothing said to be useful, though they are not on the list of tools that never ask.
+var lookers = setOf("computer_screenshot", "computer_controls", "computer_windows", "computer_screen_size", "browser_settle", "browser_eval")
+
+// sidelines only tune how a call is made: their defaults are right, and never worth a chat request.
+var sidelines = setOf("then", "encoding", "button", "modifiers", "shotId", "space", "screenshots", "cwd", "env", "shell", "format")
+
+// wantsWords: whether a call that has all it needs should still go to the chat model: it changes something and takes words nobody has read off the request yet. A tool that only looks
+// runs with its defaults, at no cost.
+func wantsWords(t ToolDef, args map[string]any) bool {
+	if riskOf(t.Name, args) == "safe" || lookers[t.Name] {
+		return false
+	}
+	props, _ := propsOf(t)
+	for _, p := range props {
+		if _, have := args[p.name]; !have && !sidelines[p.name] && !isEnum(p.def) && contains([]string{"string", "array", "object"}, str(p.def["type"])) {
+			return true
+		}
+	}
+	return false
+}
+
 // writeArgs are the arguments of a tool the decision model chose that it could not read off the request, written by the chat model (made to call exactly that tool); nil when it cannot.
 func (r *run) writeArgs(messages []Message, tool ToolDef, known map[string]any, missing []string) map[string]any {
 	set := ""
@@ -697,7 +763,11 @@ func (r *run) writeArgs(messages []Message, tool ToolDef, known map[string]any, 
 		}
 		set += " "
 	}
-	ask := append(append([]Message(nil), messages...), Message{"role": "system", "content": set + theTexts().ArgRule + contentRule(tool.Name)})
+	rule := theTexts().ArgRule
+	if r.auto() {
+		rule = strings.TrimSpace(autoArgs)
+	}
+	ask := append(r.argMessages(messages), Message{"role": "system", "content": set + rule + contentRule(tool.Name)})
 	calls, _, err := r.askChat(ask, []ToolDef{tool}, tool.Name, "Writing the arguments of "+tool.Name, true)
 	if err != nil {
 		return nil
@@ -705,8 +775,14 @@ func (r *run) writeArgs(messages []Message, tool ToolDef, known map[string]any, 
 	for _, c := range calls {
 		if c.Name == tool.Name {
 			args := parseArgs(c.Args)
-			if len(unsaid(args, tool.Name)) > 0 {
-				return nil // something the person never gave: not a call, a question
+			if gaps := unsaid(args, tool.Name); len(gaps) > 0 {
+				_, required := propsOf(tool)
+				for _, g := range gaps {
+					if !r.auto() || required[g] {
+						return nil // something the person never gave: not a call, a question
+					}
+					delete(args, g) // (nobody to ask, and the tool does without it)
+				}
 			}
 			return args
 		}

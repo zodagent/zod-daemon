@@ -32,7 +32,7 @@ type Link interface {
 // reading and looking: nothing changes
 var safeTools = setOf("browser_status", "browser_tabs", "browser_snapshot", "browser_find", "browser_screenshot", "browser_wait", "browser_wait_for", "browser_hover",
 	"fs_list", "fs_stat", "fs_read", "shell_read", "shell_list", "routine_list", "zod_status", "web_fetch", "web_search", "memory_recall", "tools_search", "skill_use", "llm_write",
-	"agent_list", "agent_result", "chats_search", "plan_update", "zod_open", "models_list")
+	"agent_list", "agent_result", "result_read", "chats_search", "plan_update", "zod_open", "models_list")
 
 // the operations of Zod's own tools that only look: the one used when none is given, and the ones that change nothing
 var lookingOps = map[string]struct {
@@ -44,7 +44,7 @@ var lookingOps = map[string]struct {
 	"update_manage":        {"status", []string{"status", "check"}},
 	"connectors_manage":    {"list", []string{"list"}},
 	"zod_settings":         {"get", []string{"get", "list"}},
-	"chat_manage":          {"list", []string{"get", "list"}},
+	"chat_manage":          {"list", []string{"get", "list", "read", "recent"}},
 	"library_manage":       {"list", []string{"get", "list"}},
 }
 
@@ -300,6 +300,14 @@ func isZodTool(name string) bool {
 // searchTools are the tools that best match a query, best first (what tools_search shows).
 func searchTools(tools []ToolDef, query string, n int) []ToolDef {
 	words := wordsOf(query)
+	meant := map[string]float64{}
+	for _, i := range intents {
+		if i.when.MatchString(query) {
+			for _, name := range i.tools {
+				meant[name] = 3
+			}
+		}
+	}
 	type sc struct {
 		t ToolDef
 		s float64
@@ -307,7 +315,7 @@ func searchTools(tools []ToolDef, query string, n int) []ToolDef {
 	}
 	var l []sc
 	for i, t := range tools {
-		if s := scoreTool(t, words, nil); s > 0 {
+		if s := scoreTool(t, words, nil) + meant[t.Name]; s > 0 {
 			l = append(l, sc{t, s, i})
 		}
 	}
@@ -317,6 +325,25 @@ func searchTools(tools []ToolDef, query string, n int) []ToolDef {
 		out = append(out, l[i].t)
 	}
 	return out
+}
+
+var reAllTools = regexp.MustCompile(`(?i)\b(all|every|list|which|what)\b.{0,20}\btools?\b`)
+
+// toolCatalogue is every tool by family, by name.
+func toolCatalogue(tools []ToolDef) string {
+	by, order := map[string][]string{}, []string{}
+	for _, t := range tools {
+		fam, _, _ := strings.Cut(t.Name, "_")
+		if by[fam] == nil {
+			order = append(order, fam)
+		}
+		by[fam] = append(by[fam], t.Name)
+	}
+	lines := []string{fmt.Sprintf("%d tools in all:", len(tools))}
+	for _, fam := range order {
+		lines = append(lines, fam+": "+strings.Join(by[fam], ", "))
+	}
+	return strings.Join(lines, "\n")
 }
 
 var reSlug = regexp.MustCompile(`[^a-z0-9]+`)
@@ -332,17 +359,23 @@ func (r *run) zodTools() map[string]toolFn {
 	h := r.h
 	return map[string]toolFn{
 		"tools_search": func(r *run, a map[string]any) (bool, string) {
-			found := searchTools(r.tools, str(a["query"]), 8)
+			q := str(a["query"])
+			if reAllTools.MatchString(q) { // the whole list, once: it used to be fished for with forty searches
+				return true, toolCatalogue(r.tools)
+			}
+			found := searchTools(r.tools, q, 8)
 			if len(found) == 0 {
 				return true, "no tool matches that: say it differently"
 			}
 			var lines []string
+			r.mu.Lock()
 			for _, t := range found {
 				if !contains(r.pinned, t.Name) {
 					r.pinned = append(r.pinned, t.Name) // offered from the next step on
 				}
-				lines = append(lines, t.Name+": "+t.Description)
+				lines = append(lines, t.Name+": "+clipRunes(t.Description, 200))
 			}
+			r.mu.Unlock()
 			return true, strings.Join(lines, "\n")
 		},
 		"loop_set": func(r *run, a map[string]any) (bool, string) {
@@ -401,37 +434,13 @@ func (r *run) zodTools() map[string]toolFn {
 			return true, `forgot "` + id + `"`
 		},
 		"chats_search": func(r *run, a map[string]any) (bool, string) {
-			q := strings.ToLower(strings.TrimSpace(str(a["query"])))
-			if q == "" {
-				return false, "a query is needed"
-			}
-			var hits []string
-			for _, e := range h.o.Files.List("chats") {
-				if e.Dir || !strings.HasSuffix(e.Name, ".md") {
-					continue
-				}
-				t, _ := h.o.Files.Read("chats/" + e.Name)
-				lines := strings.Split(t, "\n")
-				for _, l := range lines {
-					if strings.Contains(strings.ToLower(l), q) {
-						title := strings.TrimPrefix(lines[0], "# ")
-						hits = append(hits, orDefault(title, e.Name)+": "+clipRunes(strings.TrimSpace(l), 200))
-						break
-					}
-				}
-				if len(hits) >= 10 {
-					break
-				}
-			}
-			if len(hits) == 0 {
-				return true, "no earlier chat mentions that"
-			}
-			return true, strings.Join(hits, "\n")
+			return h.searchChats(str(a["query"]))
 		},
 		"zod_status": func(r *run, a map[string]any) (bool, string) {
 			b, _ := json.MarshalIndent(h.status(r.ctx), "", " ")
 			return true, string(b)
 		},
+		"result_read":          func(r *run, a map[string]any) (bool, string) { return r.resultRead(a) },
 		"llm_write":            func(r *run, a map[string]any) (bool, string) { return r.llmWrite(str(a["style"])) },
 		"zod_settings":         func(r *run, a map[string]any) (bool, string) { return h.zodSettings(r, a) },
 		"chat_manage":          func(r *run, a map[string]any) (bool, string) { return h.chatManage(r, a) },
@@ -565,6 +574,12 @@ func (h *Hub) chatManage(r *run, a map[string]any) (bool, string) {
 		}
 		return true, jsonString(l)
 	}
+	if op == "recent" {
+		return true, h.recentChats(int(num(a["limit"])), r.id)
+	}
+	if op == "read" {
+		return h.readChat(r.chatOf(str(a["id"])), int(num(a["offset"])))
+	}
 	if op == "new" {
 		where := ""
 		if isGap(a["folder"]) || a["folder"] == nil {
@@ -632,7 +647,7 @@ func (h *Hub) chatManage(r *run, a map[string]any) (bool, string) {
 	case "compact":
 		res = h.chats.compact(r.ctx, id, 4)
 	default:
-		res = map[string]any{"ok": false, "error": "op is list, new, rename, move, compact or delete"}
+		res = map[string]any{"ok": false, "error": "op is list, recent, read, new, rename, move, compact or delete"}
 	}
 	if res["ok"] == true {
 		return true, op + " done"
@@ -682,7 +697,7 @@ func (h *Hub) notificationsManage(r *run, a map[string]any) (bool, string) {
 	if (op == "read" || op == "dismiss") && str(a["id"]) == "" {
 		return false, op + " needs the id from list"
 	}
-	if op == "clear" && len(all) > 0 && !r.approve(fmt.Sprintf("Delete all %d notifications? This cannot be undone.", len(all))) {
+	if op == "clear" && len(all) > 0 && !truthy(r.settings["yolo"]) && !r.approve(fmt.Sprintf("Delete all %d notifications? This cannot be undone.", len(all))) {
 		return false, "the person did not allow it"
 	}
 	if res := h.notes.op(map[string]any{"op": op, "id": a["id"]}); res["ok"] != true {
