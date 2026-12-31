@@ -98,11 +98,18 @@ func (r *run) useTool(call ToolCall) string {
 		row["by"] = map[string]any{"wrote": r.provider.Model}
 	}
 	r.start()
+	step, closeStep := r.openStep(id) // before the window hears of it, so a stop pressed at once finds it
+	defer closeStep()
+	ran := false
 	r.emit(map[string]any{"kind": "tool_start", "mid": r.mid, "run": copyMap(row)})
 	started := time.Now()
 	end := func(ok bool, said string, extra map[string]any) string {
 		if extra == nil {
 			extra = map[string]any{}
+		}
+		if step.aborted() && !r.aborted() {
+			r.halt(call.Name, args)
+			ok, said, extra["stopped"] = false, haltedSaid(said, ran), true
 		}
 		extra = r.keepShot(id, extra)
 		status := "error"
@@ -136,20 +143,24 @@ func (r *run) useTool(call ToolCall) string {
 		}
 		return "Error: " + clipMore(said, resultKeep)
 	}
+	if r.wasHalted(call.Name, args) {
+		return end(false, "not run: the person stopped this same step a moment ago. Go on without it, or ask them what they want", nil)
+	}
 	owner, owned := r.model.(ToolRunner)
 	if owned {
 		owned = owner.Owns(call.Name) // a tool the caller runs itself: the caller's own client asks its own person, nothing here changes
 	}
 	if !owned {
-		if blocked := r.gate(call, args); blocked != "" {
+		if blocked := step.gate(call, args); blocked != "" {
 			return end(false, blocked, nil)
 		}
 	}
-	if r.aborted() {
+	if step.aborted() {
 		return end(false, "the run was stopped", nil)
 	}
+	ran = true
 	if owned {
-		ok, text, image := owner.CallTool(r.ctx, call)
+		ok, text, image := owner.CallTool(step.ctx, call)
 		x := map[string]any{}
 		if image != "" {
 			x["image"] = image
@@ -157,11 +168,11 @@ func (r *run) useTool(call ToolCall) string {
 		return end(ok, text, x)
 	}
 	if fn, ok := r.zod[call.Name]; ok {
-		okk, words := fn(r, args)
+		okk, words := fn(step, args)
 		return end(okk, words, nil)
 	}
 	if strings.HasPrefix(call.Name, "relay_") {
-		okk, words := r.h.routines.tool(r.ctx, call.Name, args)
+		okk, words := r.h.routines.tool(step.ctx, call.Name, args)
 		return end(okk, words, nil)
 	}
 	if isZodTool(call.Name) {
@@ -187,7 +198,7 @@ func (r *run) useTool(call ToolCall) string {
 	if r.ex.caller != nil {
 		onBehalf = r.ex.caller.Session // a third party's step is on that client's own record in the daemon
 	}
-	res := r.h.o.Link.Call(r.ctx, call.Name, scoped, onBehalf)
+	res := untilStopped(step.ctx, func() CallResult { return r.h.o.Link.Call(step.ctx, call.Name, scoped, onBehalf) })
 	x := map[string]any{}
 	if res.Image != "" {
 		x["image"] = res.Image

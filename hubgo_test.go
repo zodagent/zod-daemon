@@ -107,3 +107,20 @@ func TestGoHubStepToolsOverMCP(t *testing.T) {
 		t.Fatal("the app's own window is not a third party")
 	}
 }
+
+// Stopping a step ends its command with everything it started, at once.
+func TestStoppedShellRunEndsItsProcesses(t *testing.T) {
+	d := localDaemon(t)
+	mark := filepath.Join(t.TempDir(), "still-alive")
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(300*time.Millisecond, cancel)
+	start := time.Now()
+	hubLink{d}.Call(ctx, "shell_run", map[string]any{"command": "(sleep 2; touch '" + mark + "') & sleep 30"}, "")
+	if took := time.Since(start); took > 2*time.Second {
+		t.Fatalf("the stop took %s", took)
+	}
+	time.Sleep(2200 * time.Millisecond)
+	if _, err := os.Stat(mark); err == nil {
+		t.Fatal("what the command had started went on")
+	}
+}

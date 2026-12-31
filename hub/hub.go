@@ -425,6 +425,11 @@ func (h *Hub) Handle(ctx context.Context, r Request) Reply {
 		return jsonReply(h.runner.start(runID, prompt.(string), ex))
 	case "/api/stop":
 		return jsonReply(map[string]any{"ok": true, "stopped": h.runner.Stop(str(body["runId"]))})
+	case "/api/stop-step":
+		if method != "POST" {
+			return jsonReply(map[string]any{"ok": false, "error": "not found"}, 404)
+		}
+		return jsonReply(map[string]any{"ok": true, "stopped": h.runner.StopStep(str(body["runId"]), str(body["step"]))})
 	case "/api/confirm":
 		return jsonReply(map[string]any{"ok": h.runner.Answer(str(body["id"]), truthy(body["ok"]))})
 	case "/api/compact":

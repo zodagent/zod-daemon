@@ -44,12 +44,13 @@ type Runner struct {
 	h       *Hub
 	mu      sync.Mutex
 	active  map[string]context.CancelFunc
+	steps   map[string]context.CancelFunc // the steps being taken, by stepKey: each can be stopped without the rest of its reply
 	pending map[string]*pendingAsk
 	jmu     sync.Mutex // one journal write at a time: parallel steps lose no line
 }
 
 func newRunner(h *Hub) *Runner {
-	return &Runner{h: h, active: map[string]context.CancelFunc{}, pending: map[string]*pendingAsk{}}
+	return &Runner{h: h, active: map[string]context.CancelFunc{}, steps: map[string]context.CancelFunc{}, pending: map[string]*pendingAsk{}}
 }
 
 func clock() string { return time.Now().Format("3:04 PM") }
@@ -162,6 +163,7 @@ type replyState struct {
 	times    []turnTime
 	shots    []string
 	approved map[string]bool
+	halted   map[string]bool // the calls the person stopped, by callKey: not run again in this reply
 	pinned   []string
 	kept     *results // the long answers of its steps, whole
 	planList *PlanList
@@ -202,7 +204,7 @@ type turnTime struct {
 }
 
 func newRun(h *Hub, ctx context.Context, id string, ex runExtra) *run {
-	r := &run{h: h, ctx: ctx, id: id, mid: rid("a"), ex: ex, replyState: &replyState{approved: map[string]bool{}}}
+	r := &run{h: h, ctx: ctx, id: id, mid: rid("a"), ex: ex, replyState: &replyState{approved: map[string]bool{}, halted: map[string]bool{}}}
 	r.kept = newResults()
 	r.zod = r.zodTools()
 	return r
