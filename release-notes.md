@@ -1,2 +1,1 @@
-- Stop one step: cancel one running tool instead of the whole reply
-- A reply with no words says how its last tool went
+- Compaction, pasted images and plan and agents in the hub
