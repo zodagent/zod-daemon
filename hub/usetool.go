@@ -335,7 +335,8 @@ func (h *Hub) deciderFor(s map[string]any) *Decider {
 	if v, ok := s["decisionExtract"].(bool); ok {
 		extract = v
 	}
-	return &Decider{Base: d.Base, Model: d.Model, Key: d.Key, Th: defaultThresholds.with(asMap(s["decisionThresholds"])), Extract: extract, fetch: h.o.Fetch, isOwn: isZodTool}
+	spec, _ := specOf(s["decisionLoop"]) // a loop spec is this run's loop; nil, or one that does not validate, is the general loop, the default
+	return &Decider{Base: d.Base, Model: d.Model, Key: d.Key, Th: defaultThresholds.with(asMap(s["decisionThresholds"])), Spec: spec, Extract: extract, fetch: h.o.Fetch, isOwn: isZodTool}
 }
 
 // provided is the configured model as the chat model.

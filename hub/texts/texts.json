@@ -616,6 +616,22 @@
   {
    "type": "function",
    "function": {
+    "name": "loop_set",
+    "description": "Set the decision loop for this run: this problem gets its own loop instead of the general one. The spec is JSON with \"questions\" — extra typed questions the decision model answers each cycle, one of the three primitives: noul (does this hold; criteria {\"true\": …, \"false\": …}), choice (which of these; criteria, at least two options) or score (where on an ordered scale; criteria, 2 to 10 levels low to high) — and optional \"thresholds\" (ask, stuck, done, call, sure, parallel, injection, memory, unsafe, offTask, risk, plan: moved inside their bounds, never switched off). A question may also end the turn: \"at\" (the line, 0 to 1), \"below\": true to fire under the line instead of over it, \"then\": \"ask\" or \"answer\", and \"brief\" the words to end with. A loop never picks a step: the decision model still chooses every step and the gate still applies. An empty or missing spec clears it: the general loop, the default, runs. Example: {\"thresholds\":{\"ask\":0.95},\"questions\":[{\"name\":\"file_created\",\"type\":\"noul\",\"instructions\":\"Was a file actually created by the steps in history?\",\"at\":0.9,\"below\":true,\"then\":\"answer\",\"brief\":\"No file was created. Say so plainly and what is left.\"}]}",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "spec": {
+       "type": "string",
+       "description": "The loop spec as JSON, or empty to clear it."
+      }
+     }
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
     "name": "update_manage",
     "description": "Updates to Zod itself: op status (the version running and whether a newer one is out), check (ask again) or apply (install it: the person is asked first, and the page reloads).",
     "parameters": {

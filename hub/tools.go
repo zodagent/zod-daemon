@@ -86,7 +86,7 @@ var reOwnOps = regexp.MustCompile(`^(zod_settings|chat_manage|notifications_mana
 // describeCall is how a call reads when asking permission: "shell run: ls -la" in the person's words.
 func describeCall(name string, args map[string]any) string {
 	shown := ""
-	for _, k := range []string{"command", "url", "path", "query", "text", "code", "id", "op"} {
+	for _, k := range []string{"command", "url", "path", "query", "text", "code", "id", "op", "spec"} {
 		if truthy(args[k]) {
 			shown = str(args[k])
 			break
@@ -272,7 +272,7 @@ func helpful(name string, r CallResult) string {
 // ── Zod's own tools ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 // subBlocked: a background agent only looks, so everything that changes Zod or what it remembers is out. roleKeeps: an agent role keeps only these of Zod's own.
-var subBlocked = setOf("agent_spawn", "zod_settings", "chat_manage", "library_manage", "theme_make", "wallpaper_manage", "notifications_manage", "update_manage", "connectors_manage", "plan_update", "memory_remember", "memory_forget")
+var subBlocked = setOf("agent_spawn", "zod_settings", "chat_manage", "library_manage", "theme_make", "wallpaper_manage", "notifications_manage", "update_manage", "connectors_manage", "plan_update", "memory_remember", "memory_forget", "loop_set")
 var hubDoors = regexp.MustCompile(`^zod_(start|next|stop|listen|hub)$`) // the daemon's own doors to the hub: offering them to the hub's loop would let it start itself
 
 func toolDefOf(m map[string]any) ToolDef {
@@ -344,6 +344,22 @@ func (r *run) zodTools() map[string]toolFn {
 				lines = append(lines, t.Name+": "+t.Description)
 			}
 			return true, strings.Join(lines, "\n")
+		},
+		"loop_set": func(r *run, a map[string]any) (bool, string) {
+			if r.decider == nil {
+				return false, "no decision model is deciding this run: the chat model is the loop, so there is nothing to set"
+			}
+			raw := strings.TrimSpace(str(a["spec"]))
+			if raw == "" {
+				r.decider.setSpec(nil)
+				return true, "cleared: the general loop, the default, decides from now on"
+			}
+			spec, reason := specOf(raw)
+			if spec == nil {
+				return false, "that does not validate as a loop (" + reason + "): the loop stays as it is"
+			}
+			r.decider.setSpec(spec)
+			return true, "the loop for this run now asks " + spec.summarise()
 		},
 		"memory_remember": func(r *run, a map[string]any) (bool, string) {
 			id := slug(str(a["name"]))

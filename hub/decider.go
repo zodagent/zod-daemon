@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -27,11 +28,24 @@ type thresholds struct {
 
 var defaultThresholds = thresholds{Ask: 0.8, Stuck: 0.7, Done: 0.5, Call: 0.35, Sure: 0.6, Parallel: 0.3, Injection: 0.6, Memory: 0.6, Unsafe: 0.1, OffTask: 0.3, Risk: 0.5, Plan: 0.6}
 
+// thBounds is where each threshold may be set from, by a setting or a loop spec: a judgment may be moved, never switched off or made to fire on
+// everything. This is the one place a loop (a spec or a setting) is clamped by code.
+var thBounds = map[string][2]float64{
+	"ask": {0.5, 0.99}, "stuck": {0.3, 0.95}, "done": {0.3, 0.95}, "call": {0.1, 0.9},
+	"sure": {0.2, 0.95}, "parallel": {0.05, 0.9}, "injection": {0.1, 0.9}, "memory": {0.2, 0.95},
+	"unsafe": {0.02, 0.5}, "offTask": {0.05, 0.5}, "risk": {0.2, 0.9}, "plan": {0.2, 0.9},
+}
+
 func (t thresholds) with(over map[string]any) thresholds {
 	set := func(p *float64, k string) {
-		if v, ok := over[k].(float64); ok {
-			*p = v
+		v, ok := over[k].(float64)
+		if !ok || math.IsNaN(v) || math.IsInf(v, 0) {
+			return
 		}
+		if b, ok := thBounds[k]; ok {
+			v = max(b[0], min(b[1], v))
+		}
+		*p = v
 	}
 	set(&t.Ask, "ask")
 	set(&t.Stuck, "stuck")
@@ -94,6 +108,7 @@ type answer struct {
 	Type          string             `json:"type"`
 	Noul          float64            `json:"noul"`
 	Choice        string             `json:"choice"`
+	Score         float64            `json:"score"` // the score primitive: a position on the question's levels line
 	Probabilities map[string]float64 `json:"probabilities"`
 	Value         any                `json:"value"`
 	Confidence    float64            `json:"confidence"`
@@ -103,14 +118,62 @@ type Decider struct {
 	Base, Model, Key string
 	Th               thresholds
 	Extract          bool
+	Spec             *loopSpec // this run's loop when it differs from the general one; nil is the general loop, the default
+	specMu           sync.Mutex
+	note             string // said once, on the next decision: why the spec was dropped
 	fetch            func(*http.Request) (*http.Response, error)
 	isOwn            func(name string) bool // Zod's own tools: always on the short list
+}
+
+// th is the thresholds in force: the setting's, with the loop spec's own moves on top (each already clamped by thBounds). It is read at every use, so a loop
+// set in the middle of a run (loop_set) or dropped (the model refused it) takes effect, or ends, on the very next decision.
+func (d *Decider) th() thresholds {
+	s := d.spec()
+	if s == nil || len(s.Thresholds) == 0 {
+		return d.Th
+	}
+	over := make(map[string]any, len(s.Thresholds))
+	for k, v := range s.Thresholds {
+		over[k] = v
+	}
+	return d.Th.with(over)
+}
+
+// spec is the loop this run runs, or nil for the general loop (the default).
+func (d *Decider) spec() *loopSpec {
+	d.specMu.Lock()
+	defer d.specMu.Unlock()
+	return d.Spec
+}
+
+// setSpec puts a loop on for the rest of the run (the loop_set tool); nil takes the general loop back.
+func (d *Decider) setSpec(s *loopSpec) {
+	d.specMu.Lock()
+	defer d.specMu.Unlock()
+	d.Spec = s
+}
+
+// dropSpec falls back to the general loop, the default, and remembers why: the next decision says it once.
+func (d *Decider) dropSpec(why string) {
+	d.specMu.Lock()
+	defer d.specMu.Unlock()
+	d.Spec, d.note = nil, why
+}
+
+// takeNote is what to say once about the loop (empty when there is nothing to say).
+func (d *Decider) takeNote() string {
+	d.specMu.Lock()
+	defer d.specMu.Unlock()
+	n := d.note
+	d.note = ""
+	return n
 }
 
 var (
 	unsupportedMu sync.Mutex
 	unsupported   = map[string]bool{} // models that refuse value questions: remembered across runs
 	reRetry       = regexp.MustCompile(`\b(429|500|502|503|504)\b`)
+	reRefused     = regexp.MustCompile(`model_error: (400|422)`) // the model refused the questions: a spec's type it does not know
 )
 
 func clip(s string, n int) string {
@@ -184,7 +247,7 @@ func (d *Decider) verdict(a map[string]answer, st DState) *Decision {
 		}
 		return prob(k)
 	}
-	t := d.Th
+	t := d.th()
 	switch {
 	case st.Last != nil && st.Last.Outside && prob("injection") >= t.Injection:
 		return &Decision{Op: "answer", Injected: true, Why: why(d.Model, "instructions in an outside result", prob("injection")),
@@ -192,6 +255,11 @@ func (d *Decider) verdict(a map[string]answer, st DState) *Decision {
 	}
 	if p := trusted("needs_person", "can_continue"); p >= t.Ask {
 		return &Decision{Op: "ask", Why: why(d.Model, "needs the person", p), Brief: "Ask the person, in one or two plain sentences, for the one thing you need to go on."}
+	}
+	// the loop spec's own question fires here: after the judgments that keep the run safe, before the general ones it refines. It ends the turn with words,
+	// never with a step.
+	if v := d.spec().verdict(a, st, d.Model); v != nil {
+		return v
 	}
 	if st.Did && !st.Rerouted && prob("stuck") >= t.Stuck {
 		// the loop takes a new route first (reroute); this reply is for when the routes are used up
@@ -260,6 +328,22 @@ func scoreText(a map[string]answer) string {
 	for _, k := range keys {
 		checks = append(checks, strings.ReplaceAll(k, "_", " ")+" "+pct(a[k].Noul))
 	}
+	var scored, picked []string // a loop spec's own questions: where the score sits, and which option was picked
+	for k, v := range a {
+		if v.Type == "score" {
+			scored = append(scored, k)
+		} else if v.Type == "choice" && k != "next" {
+			picked = append(picked, k)
+		}
+	}
+	sort.Strings(scored)
+	sort.Strings(picked)
+	for _, k := range scored {
+		checks = append(checks, strings.ReplaceAll(k, "_", " ")+" "+strconv.FormatFloat(a[k].Score, 'f', -1, 64))
+	}
+	for _, k := range picked {
+		checks = append(checks, strings.ReplaceAll(k, "_", " ")+" "+a[k].Choice)
+	}
 	var parts []string
 	if len(steps) > 0 {
 		parts = append(parts, strings.Join(steps, " · "))
@@ -311,6 +395,13 @@ func (d *Decider) questions(offered []ToolDef, f qflags) map[string]any {
 			q = map[string]any{"type": q["type"], "instructions": q["instructions"], "criteria": crit}
 		}
 		out[k] = q
+	}
+	if spec := d.spec(); spec != nil {
+		for k, q := range spec.ask() {
+			if _, taken := out[k]; !taken { // the general loop's questions are never replaced
+				out[k] = q
+			}
+		}
 	}
 	return out
 }
@@ -423,13 +514,28 @@ func (d *Decider) Decide(ctx context.Context, st DState, tools []ToolDef, readsO
 		state["plan"] = clip(st.Checklist, 700) // the steps the agent set itself: it follows them
 	}
 	sb, _ := json.Marshal(state)
-	ans, err := d.post(ctx, map[string]any{"model": d.Model, "state": string(sb), "questions": d.questions(offered, qflags{Did: st.Did, Memory: !st.Did && !st.Recalled, Injection: st.Last != nil && st.Last.Outside, Screen: st.Screen != "", Plan: st.CanPlan})})
+	ask := func() map[string]any {
+		return d.questions(offered, qflags{Did: st.Did, Memory: !st.Did && !st.Recalled, Injection: st.Last != nil && st.Last.Outside, Screen: st.Screen != "", Plan: st.CanPlan})
+	}
+	ans, err := d.post(ctx, map[string]any{"model": d.Model, "state": string(sb), "questions": ask()})
+	if err != nil && d.spec() != nil && reRefused.MatchString(err.Error()) {
+		// the model refuses this loop's questions: the general loop, the default, takes over and the run goes on
+		d.dropSpec("the model refused the loop's questions: back to the general loop")
+		ans, err = d.post(ctx, map[string]any{"model": d.Model, "state": string(sb), "questions": ask()})
+	}
 	if err != nil {
 		return nil, err
 	}
 	out := d.choose(ctx, ans, st, offered, readsOnly)
 	if out != nil {
 		out.Scores = scoreText(ans)
+		if n := d.takeNote(); n != "" {
+			if out.Scores != "" {
+				out.Scores += " · " + n
+			} else {
+				out.Scores = n
+			}
+		}
 	}
 	return out, nil
 }
@@ -464,7 +570,7 @@ func (d *Decider) choose(ctx context.Context, ans map[string]answer, st DState, 
 		}
 	}
 	if tool != nil {
-		if p < d.Th.Call { // a split answer is no evidence
+		if p < d.th().Call { // a split answer is no evidence
 			names := topNames(a, offered)
 			if len(names) > 2 {
 				names = names[:2]
@@ -482,12 +588,12 @@ func (d *Decider) choose(ctx context.Context, ans map[string]answer, st DState, 
 		return dec
 	}
 	if a.Choice == "plan" {
-		if p >= d.Th.Plan {
+		if p >= d.th().Plan {
 			return &Decision{Op: "plan", Why: "plan " + pct(p)}
 		}
 		return unsure("unsure about splitting the job")
 	}
-	if !st.Did && p < d.Th.Sure && len(offered) > 0 {
+	if !st.Did && p < d.th().Sure && len(offered) > 0 {
 		return unsure("unsure whether to answer (" + a.Choice + ")")
 	}
 	switch a.Choice {
@@ -509,7 +615,7 @@ func (d *Decider) alongside(a *answer, readsOnly func(string) bool) []string {
 	}
 	var l []kv
 	for k, v := range a.Probabilities {
-		if k != a.Choice && v >= d.Th.Parallel && readsOnly(k) {
+		if k != a.Choice && v >= d.th().Parallel && readsOnly(k) {
 			l = append(l, kv{k, v})
 		}
 	}
@@ -752,7 +858,7 @@ func (d *Decider) judgeGate(a map[string]answer) (allow bool, why string) {
 	if safe == nil || risk == nil || on == nil {
 		return false, "the decision model gave no clear answer"
 	}
-	t := d.Th
+	t := d.th()
 	switch {
 	case safe.Noul < t.Unsafe:
 		return false, "the decision model judges it unsafe"
