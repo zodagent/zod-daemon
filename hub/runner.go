@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -603,15 +604,45 @@ func whyFailed(e error, base string) string {
 	return orDefault(clipRunes(regexp.MustCompile(`^HTTP \d{3}:?\s*`).ReplaceAllString(m, ""), 160), "an unknown error")
 }
 
+var reExit = regexp.MustCompile(`"exitCode":\s*(-?\d+)`)
+
+// afterTools closes a reply whose model said nothing after its steps: it says so, and how the last tool went (never a line of the decision log).
 func (r *run) afterTools() {
 	r.mu.Lock()
-	last := r.toolRuns[len(r.toolRuns)-1]
-	r.mu.Unlock()
-	lead := "That did not work"
-	if last["status"] == "success" {
-		lead = "Done"
+	var last map[string]any
+	for i := len(r.toolRuns) - 1; i >= 0 && last == nil; i-- {
+		if r.toolRuns[i]["name"] != "decision" {
+			last = r.toolRuns[i]
+		}
 	}
-	r.token(lead + ": " + clipRunes(orDefault(str(last["result"]), str(last["name"])), 300))
+	r.mu.Unlock()
+	if last == nil {
+		r.token("The model gave no answer. Send it again, or pick another model.")
+		return
+	}
+	said := strings.TrimSpace(str(last["result"]))
+	ok := last["status"] == "success"
+	exit := 0
+	if strings.HasPrefix(said, "{") || strings.HasPrefix(said, "[") { // raw data: the step itself shows it, only its error is worth words
+		if m := reExit.FindStringSubmatch(said); m != nil {
+			exit, _ = strconv.Atoi(m[1])
+		}
+		said = str(parseArgs(said)["error"])
+	}
+	switch {
+	case ok && exit != 0:
+		r.token(fmt.Sprintf("The last command ended with exit code %d, and the model wrote no answer. Open the step to see why, or ask me to try again.", exit))
+	case ok && said == "":
+		r.token("The last step worked, but the model wrote no answer. Open the step to see its result, or ask me to go on.")
+	case ok:
+		r.token("The last step worked, but the model wrote no answer. It returned: " + clipRunes(said, 300))
+	case strings.HasPrefix(said, haltedLead):
+		r.token("You stopped the last step, and the model wrote nothing after it. Tell me how to go on.")
+	case said == "":
+		r.token("The last step failed, and the model wrote no answer. Open the step to see why, or ask me to try again.")
+	default:
+		r.token("The last step failed, and the model wrote no answer. It said: " + clipRunes(said, 300))
+	}
 }
 
 // finishedNote is work that used tools: a line in the bell that opens its chat (the answer's first words under it); nil when nothing was done.

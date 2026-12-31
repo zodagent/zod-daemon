@@ -89,3 +89,18 @@ func TestStopAStepThatWaitsForAnOK(t *testing.T) {
 		t.Fatalf("%q, ran %d times: %v", text, len(calls), ev.kinds())
 	}
 }
+
+// A model that says nothing after its steps: the reply says so and how the last tool went, not a line of the decision log.
+func TestAReplyWithNoWordsSaysHowTheLastToolWent(t *testing.T) {
+	h, ev, _ := stopStepHub(t, map[string]any{"yolo": true}, func(n int, _ map[string]any) (string, []map[string]any) {
+		if n == 1 {
+			return "", []map[string]any{{"name": "fs_stat", "arguments": `{"path":"a"}`}}
+		}
+		return "", nil
+	})
+	start(h, "s3", "look")
+	ev.waitDone(t)
+	if text, _ := replyText(h, "s3"); !strings.Contains(text, "worked, but the model wrote no answer. It returned: fine") {
+		t.Fatalf("%q", text)
+	}
+}

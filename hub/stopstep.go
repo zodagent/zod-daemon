@@ -60,9 +60,11 @@ func (r *run) wasHalted(name string, args map[string]any) bool {
 	return r.halted[callKey(name, args)]
 }
 
+const haltedLead = "Stopped by the person."
+
 // haltedSaid is a stopped step's result. The window knows a stopped step in a saved chat by its first words (toolStop.js of the app).
 func haltedSaid(said string, ran bool) string {
-	out := "Stopped by the person. Do not run it again unless they ask."
+	out := haltedLead + " Do not run it again unless they ask."
 	if ran && said != "" {
 		out += " What it had returned by then:\n" + said
 	}
