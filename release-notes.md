@@ -1,8 +1,13 @@
-The decision loop can be given a loop of its own for one problem, written by the person or by the chat model. The general loop, the default, runs behind it.
+Auto mode now does the whole job by itself, with far fewer chat-model calls.
 
-- **A loop spec: typed questions the decision model answers each cycle**, using all three primitives of the Decisions API — noul (does this hold), choice (which of these), score (where on an ordered scale). A question may also end the turn: `"at"` the line, `"below": true` to fire under it instead of over it, `"then": "ask"` or `"answer"`, and the words to end with. Nothing in a spec ever picks a step: the decision model still chooses every step, and the judgments that keep the run safe (instructions from an outside result, needs the person) plus the gate are not the spec's to switch off.
-- **Thresholds move, inside bounds.** `ask`, `stuck`, `done`, `call`, `sure`, `parallel`, `injection`, `memory`, `unsafe`, `offTask`, `risk` and `plan` can be moved by a spec or by the `decisionThresholds` setting, each clamped by code: a judgment may be moved, never switched off.
-- **The general loop always runs behind it.** A spec that does not validate, an empty spec, or a decision model that refuses a spec's questions all fall back to the general loop instead of breaking the run — the next "Decided:" line says so once.
-- **`loop_set`** sets the loop for one run (a background agent cannot), and says what the loop now asks.
+- **The right tools are on offer.** The decision model used to be shown mostly Zod's own settings tools, so writing a file or going to a tab was often not a choice at all. The core tools are now always there, and the rest are picked by what the request is about.
+- **Auto mode never asks and does not stop half way.** There is no "ask" step in it, a missing detail is chosen, and a run that would end with the job not done takes the next step instead.
+- **Fewer chat-model calls.** Looking (a folder, a tab, a screenshot) costs none beyond the reply; the decision model picks the tab, and a listed file that the request names is opened without asking a model. On seven replayed requests with scripted models: 24 calls before, 11 after, and 7 done instead of 3.
+- **Long results stay out of the context.** The models see a part; `result_read` reads on or finds a word, matching lines first.
+- **Earlier chats can be read** (`chat_manage` recent and read, `chats_search` with snippets).
+- **A chat can no longer lock itself** into answering only: steps of earlier messages do not count as going in circles.
+- **Nothing is reported as done that was not.** A script that did nothing counts as a failure, `fs_write` with no content is refused instead of emptying the file, and a new file that is asked for by name gets a first version.
+- **In Auto mode, reading may reach a path you name outside the chat's folder.** Writing, moving and deleting stay inside it.
+- `zod_next` no longer answers "still working" at once after an answer.
 
-Not verified with a real decision model (only scripted stand-ins): the `score` primitive in particular has not been read end-to-end from a live Decisions API. `computer_act` could not complete a run on a Wayland session where the daemon cannot bring a window to the front. Windows and macOS build; they were not run.
+Checked with the real models on file and shell requests only: browser and web requests were tested with scripted models. Windows and macOS build; they were not run.
