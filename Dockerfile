@@ -12,6 +12,9 @@ RUN go mod download
 COPY *.go ./
 COPY sdk ./sdk
 COPY modelpack ./modelpack
+# the hub and the observer are packages of the same module: the build needs them (hub also embeds texts/texts.json)
+COPY hub ./hub
+COPY observe ./observe
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "-s -w -X main.Version=$VERSION" -o /out/zod-daemon .
 
 FROM alpine:3.20
