@@ -235,6 +235,7 @@ func (d *Daemon) callToolCore(ctx context.Context, name string, args map[string]
 		out := map[string]any{"connected": c != nil && c.hello, "port": d.port}
 		if c != nil && c.hello {
 			out["chrome"] = map[string]any{"name": c.name, "version": c.ver}
+			out["ultrafast"] = c.ultra
 		} else {
 			out["hint"] = notConnected
 			if d.groupOn("computer") {

@@ -30,7 +30,7 @@ type Link interface {
 // ── risk, wording and permission ────────────────────────────────────────────────────────────────────────────────────────
 
 // reading and looking: nothing changes
-var safeTools = setOf("browser_status", "browser_tabs", "browser_snapshot", "browser_find", "browser_screenshot", "browser_wait", "browser_wait_for", "browser_hover",
+var safeTools = setOf("browser_status", "browser_tabs", "browser_snapshot", "browser_ultra_snapshot", "browser_find", "browser_screenshot", "browser_wait", "browser_wait_for", "browser_hover",
 	"fs_list", "fs_stat", "fs_read", "shell_read", "shell_list", "relay_list", "zod_status", "web_fetch", "web_search", "memory_recall", "tools_search", "skill_use", "llm_write",
 	"agent_list", "agent_result", "result_read", "chats_search", "plan_update", "zod_open", "models_list")
 
@@ -71,6 +71,14 @@ func contains(l []string, s string) bool {
 func riskOf(name string, args map[string]any) string {
 	if safeTools[name] {
 		return "safe"
+	}
+	if name == "browser_ultra_act" {
+		op := str(asMap(args["action"])["kind"])
+		if op == "wait" || op == "scroll" || str(asMap(args["action"])["id"]) == "wait" ||
+			strings.HasPrefix(str(asMap(args["action"])["id"]), "scroll_") {
+			return "safe"
+		}
+		return "change"
 	}
 	if l, ok := lookingOps[name]; ok && contains(l.safe, orDefault(str(args["op"]), l.def)) {
 		return "safe"

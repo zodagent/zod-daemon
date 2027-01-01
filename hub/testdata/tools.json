@@ -665,6 +665,62 @@
   }
  },
  {
+  "Name": "browser_ultra_snapshot",
+  "Description": "One atomic, structured read of the visible page: numbered elements (index, role, label, value, state, operations, options), typed actions (click, fill, select, scroll, wait), visible text (at most 6000 characters), a freshness marker, page key and per-node guards. No screenshot is taken. Used by the ultrafast browser loop.",
+  "Parameters": {
+   "properties": {
+    "maxElements": {
+     "type": "number"
+    },
+    "maxText": {
+     "type": "number"
+    },
+    "tabId": {
+     "type": "number"
+    }
+   },
+   "type": "object"
+  }
+ },
+ {
+  "Name": "browser_ultra_act",
+  "Description": "Execute one observed action from browser_ultra_snapshot after checking its freshness marker or guard; rejects hidden, disabled or covered targets. Returns the result and the next structured page in the same reply. The text of a TYPE_TEXT action is supplied by the chat model, never hardcoded.",
+  "Parameters": {
+   "properties": {
+    "action": {
+     "description": "One action from browser_ultra_snapshot.",
+     "type": "object"
+    },
+    "guard": {
+     "description": "The observed node's guard, for clicks and selects.",
+     "items": {},
+     "type": "array"
+    },
+    "marker": {
+     "description": "The snapshot's freshness marker.",
+     "type": "string"
+    },
+    "pageKey": {
+     "description": "The snapshot's form-state page key.",
+     "items": {},
+     "type": "array"
+    },
+    "tabId": {
+     "description": "The tab to act in.",
+     "type": "number"
+    },
+    "text": {
+     "description": "The generated value for a fill (TYPE_TEXT) action.",
+     "type": "string"
+    }
+   },
+   "required": [
+    "action"
+   ],
+   "type": "object"
+  }
+ },
+ {
   "Name": "fs_list",
   "Description": "List a folder on this computer (default: the home folder). depth up to 6 goes into subfolders. Paths: ~ is home, a relative path is relative to home.",
   "Parameters": {

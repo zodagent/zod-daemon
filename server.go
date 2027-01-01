@@ -28,6 +28,7 @@ type extClient struct {
 	ver   string
 	ext   string // the extension's own id (chrome.runtime.id), from its hello: the origin it may call from is chrome-extension://<ext>
 	hello bool
+	ultra bool // the extension speaks ultra_snapshot / ultra_act
 }
 
 type result struct {
@@ -314,6 +315,7 @@ func (d *Daemon) wsExtension(w http.ResponseWriter, r *http.Request) {
 			Type    string          `json:"type"`
 			Name    string          `json:"name"`
 			Version string          `json:"version"`
+			Ultra   bool            `json:"ultra"`
 			ID      json.RawMessage `json:"id"` // a number in answers; the extension's own id (a string) in its hello
 			OK      bool            `json:"ok"`
 			Result  json.RawMessage `json:"result"`
@@ -325,7 +327,7 @@ func (d *Daemon) wsExtension(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case m.Type == "hello":
 			d.mu.Lock()
-			c.name, c.ver, c.hello = trunc(orStr(m.Name, "Chrome"), 40), m.Version, true
+			c.name, c.ver, c.hello, c.ultra = trunc(orStr(m.Name, "Chrome"), 40), m.Version, true, m.Ultra
 			var extID string
 			if json.Unmarshal(m.ID, &extID) == nil {
 				c.ext = trunc(extID, 64)

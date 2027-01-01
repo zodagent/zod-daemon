@@ -243,7 +243,11 @@ func (b *budget) over(r *run, step int) string {
 func (r *run) converse() error {
 	if r.decider != nil {
 		r.models = map[string]any{"chat": r.chatName(), "decision": r.decider.Model}
-		_, err := r.decided(r.messages, r.tools, 0, budgetOf(r.settings))
+		b := budgetOf(r.settings)
+		if done, err := r.ultraRun(b, r.tools); done {
+			return err
+		}
+		_, err := r.decided(r.messages, r.tools, 0, b)
 		return err
 	}
 	return r.plain(noDecider, budgetOf(r.settings), 0)

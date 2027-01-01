@@ -44,6 +44,19 @@ var tools = []tool{
 	{"browser_history", "history", "op:s q:s? days:n? limit:n? url:s?", "History: op search (q, days, limit) or delete (url).", 0, "browser", nil},
 	{"browser_downloads", "downloads", "op:s id:n? url:s? filename:s? q:s? limit:n?", "Downloads: op list, start, cancel, pause, resume, show or open.", 0, "browser", nil},
 	{"browser_recently_closed", "recent", "op:s sessionId:s? limit:n?", "Recently closed tabs and windows: op list or restore.", 0, "browser", nil},
+	{"browser_ultra_snapshot", "ultra_snapshot", tab + " maxText:n? maxElements:n?", "One atomic, structured read of the visible page: numbered elements (index, role, label, value, state, operations, options), typed actions (click, fill, select, scroll, wait), visible text (at most 6000 characters), a freshness marker, page key and per-node guards. No screenshot is taken. Used by the ultrafast browser loop.", 0, "browser", nil},
+	{"browser_ultra_act", "ultra_act", "", "Execute one observed action from browser_ultra_snapshot after checking its freshness marker or guard; rejects hidden, disabled or covered targets. Returns the result and the next structured page in the same reply. The text of a TYPE_TEXT action is supplied by the chat model, never hardcoded.", 0, "browser", nil},
+}
+
+func init() {
+	toolSchemas["browser_ultra_act"] = objectSchema(map[string]any{
+		"action":   map[string]any{"type": "object", "description": "One action from browser_ultra_snapshot."},
+		"text":     map[string]any{"type": "string", "description": "The generated value for a fill (TYPE_TEXT) action."},
+		"marker":   map[string]any{"type": "string", "description": "The snapshot's freshness marker."},
+		"guard":    map[string]any{"type": "array", "description": "The observed node's guard, for clicks and selects.", "items": map[string]any{}},
+		"pageKey":  map[string]any{"type": "array", "description": "The snapshot's form-state page key.", "items": map[string]any{}},
+		"tabId":    map[string]any{"type": "number", "description": "The tab to act in."},
+	}, "action")
 }
 
 var kinds = map[string]string{"n": "number", "s": "string", "b": "boolean", "a": "array", "o": "array", "t": "array", "m": "object"}
