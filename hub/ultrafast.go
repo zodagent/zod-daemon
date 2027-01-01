@@ -30,6 +30,9 @@ its matching autocomplete suggestion selected. For date pickers, CLICK the field
 Set every requested filter/control; a matching result alone does not prove a requested filter was set.
 Do not toggle a checkbox, switch, or radio already in the requested state.
 Submit populated search fields before opening a result; a populated field alone is not an applied search.
+If a compose/dialog/overlay is open over the real target (or the wrong field is focused), dismiss it or click the correct conversation/field first; never type into the wrong field.
+For send/post/submit/message tasks, typing is not DONE. CLICK Send/Submit and confirm the page shows the sent/submitted result in the right place.
+External AI sites (ChatGPT, Gemini, Grok, etc.) are normal websites: open them, use the visible composer, submit, wait for the reply, and read the reply text.
 WAIT only when the needed control is absent/disabled, or submitted results are still loading.
 If Search/Submit is visible and the required fields are ready, CLICK it immediately.
 Recent WAIT actions are not evidence of loading. Prefer a useful visible control over WAIT.
