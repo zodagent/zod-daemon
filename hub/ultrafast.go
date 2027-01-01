@@ -37,7 +37,7 @@ If a compose/dialog/overlay is open over the real target (or the wrong field is 
 For send/post/submit/message tasks, typing is not DONE. CLICK Send/Submit and confirm the page shows the sent/submitted result in the right place.
 External AI sites (ChatGPT, Gemini, Grok, etc.) are normal websites: open them, use the visible composer, submit, wait for the reply, and read the reply text.
 Use NAVIGATE when you need to go to a different URL/address (including opening an AI service or any website). Do not guess URLs; use an address clearly implied by the goal or visible on the page.
-The activity block is the page's live event stream: recent bubbling events (click/input/submit/keydown), DOM mutation batches, pending network/timers, and busy (the page is still changing or streaming). After Send/Submit on a chat site the answer streams in: choose WAIT while activity.busy is true or the reply is not yet complete; each WAIT returns a fresh snapshot once the page goes quiet. A submit event, a new conversation URL, or newly added reply text is evidence the action worked even if a tool reply was stale.
+The activity block is the page's live event stream: recent bubbling events (click/input/submit/keydown), DOM mutation batches, pending network/timers, generating (a Stop control is present, so an answer is still streaming), and busy. The page state's text is the main/conversation region (the full answer, not the nav). After Send/Submit on a chat site the answer streams in: keep choosing WAIT while activity.generating or activity.busy is true or the requested answer structure is incomplete; each WAIT returns a fresh snapshot once the answer text is stable. If a long answer is cut off, choose SCROLL_DOWN over the conversation and re-read before DONE. Never DONE a consultation until the requested content (e.g. all requested bullets) is visibly present. A submit event, a new conversation URL, or newly added reply text is evidence the action worked even if a tool reply was stale.
 If the page shows sign-in, CAPTCHA, rate limit, access denied, or an expired/unauthorized session, do not bypass it; report BLOCKED with that evidence.
 WAIT only when the needed control is absent/disabled, submitted results are still loading/streaming (activity.busy), or a navigation/render is in progress.
 If Search/Submit/Send is visible and the required fields are ready, CLICK it immediately.
@@ -92,15 +92,26 @@ type ultraAction struct {
 }
 
 type ultraPage struct {
-	URL, Title, Text, Marker string
-	PageKey                  []any
-	Guards                   map[string][]any
-	Elements                 []ultraElement
-	Actions                  []ultraAction
-	OmittedActions           int
-	Scroll                   map[string]any
-	Activity                 map[string]any
-	Fingerprint              string
+	URL, Title, Text, MainText, Marker string
+	PageKey                            []any
+	Guards                             map[string][]any
+	Elements                           []ultraElement
+	Actions                            []ultraAction
+	OmittedActions                     int
+	Scroll                             map[string]any
+	Activity                           map[string]any
+	Fingerprint                        string
+}
+
+// bodyText is the content the model should read: the focused main/conversation region when the extension provides one,
+// otherwise the whole visible text.
+func (p *ultraPage) bodyText() string {
+	// Prefer main_text (conversation / answer text from extension) over whole-page text,
+	// but only when it has real content — avoid preferring a tiny snippet over the full page body.
+	if t := strings.TrimSpace(p.MainText); len([]rune(t)) > 20 {
+		return t
+	}
+	return p.Text
 }
 
 type ultraStep struct {
@@ -150,12 +161,13 @@ func parseUltraPage(raw string) *ultraPage {
 		m = a
 	}
 	text, _ := m["text"].(string)
+	mainText, _ := m["main_text"].(string)
 	marker := str(m["marker"])
 	if marker == "" || m["page_key"] == nil || m["actions"] == nil {
 		return nil
 	}
 	p := &ultraPage{
-		URL: str(m["url"]), Title: str(m["title"]), Text: text, Marker: marker,
+		URL: str(m["url"]), Title: str(m["title"]), Text: text, MainText: mainText, Marker: marker,
 		Guards: map[string][]any{}, Scroll: asMap(m["scroll"]), Activity: asMap(m["activity"]),
 	}
 	for _, v := range asList(m["page_key"]) {
@@ -278,7 +290,7 @@ func ultraNormURL(raw string) string {
 }
 
 func ultraPageExcerpt(p *ultraPage) string {
-	t := clipRunes(strings.TrimSpace(reSpace.ReplaceAllString(p.Text, " ")), 420)
+	t := clipRunes(strings.TrimSpace(reSpace.ReplaceAllString(p.bodyText(), " ")), 420)
 	return clip(p.URL, 140) + " | " + clip(p.Title, 90) + " | " + t
 }
 
@@ -339,7 +351,7 @@ func (p *ultraPage) questions(objective, model string, history []ultraStep, obs,
 		recent = recent[len(recent)-10:]
 	}
 	stateMap := map[string]any{
-		"page":           map[string]any{"url": p.URL, "title": p.Title, "text": clipRunes(p.Text, 6000)},
+		"page":           map[string]any{"url": p.URL, "title": p.Title, "text": clipRunes(p.bodyText(), 10000)},
 		"elements":       elements,
 		"recent_actions": recent,
 	}
@@ -430,7 +442,7 @@ func (r *run) ultraNavigateValue(objective string, page *ultraPage, history []ul
 	}
 	ctx, _ := json.Marshal(map[string]any{
 		"goal":           objective,
-		"page":           map[string]any{"url": page.URL, "title": page.Title, "text": clipRunes(page.Text, 4000)},
+		"page":           map[string]any{"url": page.URL, "title": page.Title, "text": clipRunes(page.bodyText(), 4000)},
 		"recent_actions": recent,
 	})
 	if r.model == nil {
@@ -462,7 +474,7 @@ func (r *run) ultraTextValue(objective string, action *ultraAction, page *ultraP
 	ctx, _ := json.Marshal(map[string]any{
 		"goal":           objective,
 		"field":          map[string]any{"label": action.Label, "role": action.Role, "value": action.CurrentValue},
-		"page":           map[string]any{"title": page.Title, "text": clipRunes(page.Text, 6000)},
+		"page":           map[string]any{"title": page.Title, "text": clipRunes(page.bodyText(), 10000)},
 		"observations":   obs,
 		"recent_actions": recent,
 	})
@@ -639,7 +651,7 @@ func (r *run) ultraRun(b *budget, tools []ToolDef) (bool, error) {
 			if d.Operation == "BLOCKED" {
 				brief = "Say what was done, what is in the way, and what could not be finished. Never claim the task succeeded."
 			}
-			return r.ultraEnd(brief, append(ultraStepLines(history), Step{Gist: "page: " + clipRunes(page.Title+" | "+page.Text, 600)}))
+			return r.ultraEnd(brief, append(ultraStepLines(history), Step{Gist: "page: " + clipRunes(page.Title+" | "+page.bodyText(), 1200)}))
 		}
 		if d.Operation == "NAVIGATE" {
 			url, err := r.ultraNavigateValue(objective, page, history)

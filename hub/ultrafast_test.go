@@ -2,6 +2,7 @@ package hub
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -30,6 +31,7 @@ func TestParseUltraPageActivityAndActions(t *testing.T) {
 		"url":"https://gemini.google.com/app/x",
 		"title":"Gemini",
 		"text":"You said hi\nZOD-OK",
+		"main_text":"You said hi\nZOD-OK\nFull answer bullet one\nFull answer bullet two",
 		"marker":"m1",
 		"page_key":[1,"u"],
 		"actions":[
@@ -55,6 +57,9 @@ func TestParseUltraPageActivityAndActions(t *testing.T) {
 	}
 	if p.action("wait") == nil {
 		t.Fatal("wait action missing")
+	}
+	if !strings.Contains(p.bodyText(), "Full answer bullet two") {
+		t.Fatalf("bodyText should prefer main_text, got %q", p.bodyText())
 	}
 }
 
