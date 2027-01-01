@@ -613,12 +613,16 @@ func (r *run) ultraRun(b *budget, tools []ToolDef) (bool, error) {
 		if err != nil {
 			if strings.HasPrefix(strings.TrimSpace(err.Error()), "stale:") && stale < ultraMaxStale {
 				stale++
-				raw, err = r.ultraCall("browser_ultra_snapshot", map[string]any{}, "Reading the page again")
-				if err == nil {
-					if next := parseUltraPage(raw); next != nil {
-						page = next
-						continue
+				var next *ultraPage
+				for i := 0; i < 2 && next == nil; i++ {
+					raw2, e2 := r.ultraCall("browser_ultra_snapshot", map[string]any{}, "Reading the page again")
+					if e2 == nil {
+						next = parseUltraPage(raw2)
 					}
+				}
+				if next != nil {
+					page = next
+					continue
 				}
 			}
 			r.decision("ultrafast action failed: "+clip(err.Error(), 120), false, 0, "")
