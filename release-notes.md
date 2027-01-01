@@ -1,1 +1,1 @@
-- Ultrafast: retry snapshot after stale action
+- Ultrafast: feed page activity/events to Jev; recover from action errors
