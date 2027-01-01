@@ -1,1 +1,1 @@
-- Ultrafast: cross-page observation memory and NAVIGATE loop guard
+- Ultrafast: prefer main_text in bodyText; per-URL observation memory; NAVIGATE loop guard with budget/redundant caps
