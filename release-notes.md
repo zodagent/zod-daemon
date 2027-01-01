@@ -1,1 +1,1 @@
-- Fix ultrafast action JSON tags for extension contract
+- Ultrafast: retry snapshot after stale action
