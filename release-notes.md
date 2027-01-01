@@ -1,1 +1,1 @@
-- Remove desktop notifications; the in-app bell is the only surface
+- Ultrafast prompt: verify send/submit and handle overlays/external AI sites
