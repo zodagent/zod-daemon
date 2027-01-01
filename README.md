@@ -19,7 +19,7 @@ An open source MCP server in a single Go binary. No runtime to install, no cloud
 
 The Zod daemon is a background program (one binary of about 8 MB, written in Go, nothing else to install) that gives Zod, and any [MCP](https://modelcontextprotocol.io) client such as **Claude Code, Cursor or Claude Desktop**, **64 tools** on your computer. It serves the **browser tools** through the [Zod Browser extension](https://github.com/zodagent/zod-browser-extension) (tabs, pages, forms, bookmarks, history, downloads, logged in as you), **file and shell tools** for the whole computer, **web search and page reading**, and **relays**: scheduled jobs that can use other MCP servers as **connected apps**. It has a command line, a local control API and an MCP endpoint, and it can start at login.
 
-**Status: early (0.11.6).** Tested on Linux, including against the real Chrome extension. The macOS and Windows builds compile and are published, but nobody has run them yet; see [Not done yet](#not-done-yet).
+**Status: early (0.11.7).** Tested on Linux, including against the real Chrome extension. The macOS and Windows builds compile and are published, but nobody has run them yet; see [Not done yet](#not-done-yet).
 
 ## Why it is different
 

@@ -1,1 +1,1 @@
-- Ultrafast on browser goals + consultant model directive
+- Make ultrafast browser loop the default
