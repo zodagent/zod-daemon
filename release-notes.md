@@ -1,1 +1,1 @@
-- Ultrafast: feed page activity/events to Jev; recover from action errors
+- Ultrafast: cross-page observation memory and NAVIGATE loop guard
