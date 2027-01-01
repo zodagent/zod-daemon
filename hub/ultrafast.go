@@ -97,7 +97,7 @@ type ultraTextCache struct {
 }
 
 var ultraURL = regexp.MustCompile(`https?://[^\s<>"]+`)
-var reBrowserGoal = regexp.MustCompile(`(?i)\b(browser|chrome|website|web ?page|webpage|site|online|flights?|hotels?|amazon|ebay|wikipedia|google|booking|airbnb|search for|open .*https?://)\b`)
+var reBrowserGoal = regexp.MustCompile(`(?i)\b(browser|chrome|website|web ?page|webpage|instagram|facebook|twitter|linkedin|youtube|gmail|reddit|tiktok|whatsapp|telegram|amazon|ebay|wikipedia|google flights|booking\.com|airbnb|log ?in|sign ?in|dm|direct message|send (a |the )?message|compose|tweet|post on|checkout|add to cart)\b`)
 
 // ultraEligible decides whether this run should use the ultrafast loop. It needs a decision model, the ultrafast extension commands,
 // and a page-oriented goal. Anything else stays on the general loop; callers can switch it off with ultrafast: false.
@@ -115,15 +115,11 @@ func (r *run) ultraEligible(tools []ToolDef, objective string) bool {
 	if !has["browser_ultra_snapshot"] || !has["browser_ultra_act"] {
 		return false
 	}
-	// Auto-enable for explicit URLs/browser-site goals; otherwise only when the user turned ultrafast on.
-	if ultraURL.MatchString(objective) {
+	if ultraURL.MatchString(objective) || reBrowserGoal.MatchString(objective) {
 		return true
 	}
-	if on, ok := r.settings["ultrafast"]; ok && truthy(on) {
-		return reBrowserGoal.MatchString(objective)
-	}
 	for _, s := range r.journalOf() {
-		if strings.HasPrefix(s.Gist, "browser_ultra_") {
+		if strings.HasPrefix(s.Gist, "browser_ultra_") || strings.HasPrefix(s.Gist, "browser_") {
 			return true
 		}
 	}

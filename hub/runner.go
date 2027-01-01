@@ -114,6 +114,30 @@ func (rn *Runner) Answer(id string, ok bool) bool {
 }
 
 var reNumbering = regexp.MustCompile(`^\d+\.\s*`)
+var reConsultant = regexp.MustCompile(`(?i)\buse\s+([A-Za-z0-9][A-Za-z0-9._:/ -]{1,80}?)\s+as\s+(?:an?\s+)?(?:llm consultant|consultant llm|llm|model|consultant|ai)\b`)
+
+func consultModel(prompt string) string {
+	m := reConsultant.FindStringSubmatch(prompt)
+	if len(m) < 2 {
+		return ""
+	}
+	name := strings.TrimSpace(m[1])
+	low := strings.ToLower(name)
+	switch low {
+	case "chatgpt", "chat gpt", "gpt":
+		return "openai/gpt-4o"
+	case "chatgpt mini", "gpt mini":
+		return "openai/gpt-4o-mini"
+	case "claude":
+		return "anthropic/claude-sonnet-4"
+	case "gemini":
+		return "google/gemini-2.5-pro"
+	}
+	if strings.Contains(name, " ") {
+		return ""
+	}
+	return name
+}
 
 // headline is the line of a question that the bell shows: its first real line, without the numbering.
 func headline(text string) string {
@@ -406,6 +430,8 @@ func (r *run) execute(prompt string) {
 	r.settings = h.Settings()
 	if ex.model != "" {
 		r.settings["llmModel"] = ex.model
+	} else if m := consultModel(prompt); m != "" {
+		r.settings["llmModel"] = m
 	}
 	if ex.hasFolder {
 		r.settings["workFolder"] = ex.folder // the folder this chat works in, sent with each message
