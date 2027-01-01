@@ -63,3 +63,17 @@ func TestParseUltraPageRejectsNonUltra(t *testing.T) {
 		t.Fatal("page without marker/page_key must be rejected")
 	}
 }
+
+func TestUltraNormURL(t *testing.T) {
+	cases := map[string]string{
+		"https://Gemini.Google.com/app#frag":        "https://gemini.google.com/app",
+		"https://www.npmjs.com/pkg/":                "https://www.npmjs.com/pkg",
+		"https://example.com":                       "https://example.com/",
+		"  https://example.com/a?b=1  ":             "https://example.com/a?b=1",
+	}
+	for in, want := range cases {
+		if got := ultraNormURL(in); got != want {
+			t.Errorf("ultraNormURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

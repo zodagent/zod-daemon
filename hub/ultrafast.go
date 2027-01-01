@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -16,11 +17,13 @@ import (
 // No screenshots and no long fixed sleeps in the loop. Zod's approval gate and step budget still apply.
 
 const (
-	ultraMaxSteps    = 60
-	ultraMaxStale    = 2
-	ultraNoChange    = 3
-	ultraMaxText     = 2000
-	ultraMaxElements = 250
+	ultraMaxSteps        = 60
+	ultraMaxStale        = 2
+	ultraNoChange        = 3
+	ultraMaxText         = 2000
+	ultraMaxElements     = 250
+	ultraMaxNav          = 12
+	ultraMaxRedundantNav = 3
 )
 
 var ultraNextAction = `Advance the entire goal from the CURRENT page using ONE operation.
@@ -259,7 +262,27 @@ func (p *ultraPage) targets() ([]map[string]any, map[string]map[string]*ultraAct
 	return elements, byOp
 }
 
-func (p *ultraPage) questions(objective, model string, history []ultraStep) (map[string]any, map[string]map[string]*ultraAction) {
+// ultraNormURL canonicalizes an address for "already on this page?" checks: lowercase host, no fragment, no trailing slash.
+func ultraNormURL(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return strings.TrimRight(strings.TrimSpace(raw), "/")
+	}
+	u.Host = strings.ToLower(u.Host)
+	u.Fragment = ""
+	u.Path = strings.TrimRight(u.Path, "/")
+	if u.Path == "" {
+		u.Path = "/"
+	}
+	return u.String()
+}
+
+func ultraPageExcerpt(p *ultraPage) string {
+	t := clipRunes(strings.TrimSpace(reSpace.ReplaceAllString(p.Text, " ")), 420)
+	return clip(p.URL, 140) + " | " + clip(p.Title, 90) + " | " + t
+}
+
+func (p *ultraPage) questions(objective, model string, history []ultraStep, obs, feedback, visited []string) (map[string]any, map[string]map[string]*ultraAction) {
 	elements, byOp := p.targets()
 	labels := map[string]string{
 		"CLICK":     "Click an element, button, menu option, autocomplete suggestion, or calendar day.",
@@ -270,7 +293,11 @@ func (p *ultraPage) questions(objective, model string, history []ultraStep) (map
 	for op := range byOp {
 		ops[op] = labels[op]
 	}
-	ops["NAVIGATE"] = "Go to a different URL/address (a small text model will supply the URL from the goal)."
+	navRule := "Go to a DIFFERENT URL/address (a small text model supplies the URL from the goal). Use it only to leave the current page for another site/address. If the current page is already the site you need, do NOT navigate again: choose CLICK/TYPE_TEXT/SELECT/WAIT here."
+	if len(visited) > 0 {
+		navRule += " Addresses already visited this run (their content is in observations; do not ping-pong back): " + strings.Join(visited, " , ")
+	}
+	ops["NAVIGATE"] = navRule
 	ops["WAIT"] = "Wait for the page to update."
 	ops["DONE"] = "Every requirement is visibly satisfied."
 	ops["BLOCKED"] = "No supported operation can progress."
@@ -319,6 +346,12 @@ func (p *ultraPage) questions(objective, model string, history []ultraStep) (map
 	if len(p.Activity) > 0 {
 		stateMap["activity"] = p.Activity
 	}
+	if len(obs) > 0 {
+		stateMap["observations"] = obs
+	}
+	if len(feedback) > 0 {
+		stateMap["feedback"] = feedback
+	}
 	state, _ := json.Marshal(stateMap)
 	return map[string]any{"model": model, "state": string(state), "questions": qs}, byOp
 }
@@ -351,8 +384,8 @@ func ultraValidate(a answer, criteria map[string]any) bool {
 	return math.Abs(sum-1) < 0.02 && chose >= maxP-1e-6
 }
 
-func (r *run) ultraDecide(objective string, page *ultraPage, history []ultraStep) (*ultraChoice, error) {
-	body, byOp := page.questions(objective, r.decider.Model, history)
+func (r *run) ultraDecide(objective string, page *ultraPage, history []ultraStep, obs, feedback, visited []string) (*ultraChoice, error) {
+	body, byOp := page.questions(objective, r.decider.Model, history, obs, feedback, visited)
 	ops := asMap(asMap(body["questions"])["operation"])
 	opCriteria := asMap(ops["criteria"])
 	t0 := time.Now()
@@ -421,7 +454,7 @@ func (r *run) ultraNavigateValue(objective string, page *ultraPage, history []ul
 	return u, nil
 }
 
-func (r *run) ultraTextValue(objective string, action *ultraAction, page *ultraPage, history []ultraStep, cache *ultraTextCache) (string, error) {
+func (r *run) ultraTextValue(objective string, action *ultraAction, page *ultraPage, history []ultraStep, obs []string, cache *ultraTextCache) (string, error) {
 	recent := history
 	if len(recent) > 6 {
 		recent = recent[len(recent)-6:]
@@ -430,6 +463,7 @@ func (r *run) ultraTextValue(objective string, action *ultraAction, page *ultraP
 		"goal":           objective,
 		"field":          map[string]any{"label": action.Label, "role": action.Role, "value": action.CurrentValue},
 		"page":           map[string]any{"title": page.Title, "text": clipRunes(page.Text, 6000)},
+		"observations":   obs,
 		"recent_actions": recent,
 	})
 	key := string(ctx)
@@ -537,6 +571,47 @@ func (r *run) ultraRun(b *budget, tools []ToolDef) (bool, error) {
 	var history []ultraStep
 	var cache ultraTextCache
 	noChange, stale := 0, 0
+	// Cross-page memory: the latest excerpt per visited URL (bounded), visit counts, and short feedback notes back to the model.
+	obsByURL := map[string]string{}
+	obsOrder := []string{}
+	visits := map[string]int{}
+	feedback := []string{}
+	navCount, redundantNav := 0, 0
+	lastObsURL := ""
+	observe := func(p *ultraPage) {
+		if p == nil || p.URL == "" {
+			return
+		}
+		u := ultraNormURL(p.URL)
+		if u != lastObsURL {
+			visits[u]++
+			lastObsURL = u
+		}
+		if _, seen := obsByURL[u]; !seen {
+			obsOrder = append(obsOrder, u)
+		}
+		obsByURL[u] = ultraPageExcerpt(p)
+		if len(obsOrder) > 8 {
+			drop := obsOrder[0]
+			obsOrder = obsOrder[1:]
+			delete(obsByURL, drop)
+		}
+	}
+	obsList := func() []string {
+		out := make([]string, 0, len(obsOrder))
+		for _, u := range obsOrder {
+			out = append(out, obsByURL[u])
+		}
+		return out
+	}
+	visitedList := func() []string {
+		out := make([]string, 0, len(obsOrder))
+		for _, u := range obsOrder {
+			out = append(out, u)
+		}
+		return out
+	}
+	observe(page)
 	for step := 0; ; step++ {
 		if r.aborted() {
 			return true, r.ctx.Err()
@@ -549,7 +624,8 @@ func (r *run) ultraRun(b *budget, tools []ToolDef) (bool, error) {
 			r.decision("Stopped at the limit of "+limit+`: say "go on" to continue`, false, 0, "")
 			return r.ultraEnd(fmt.Sprintf("You stopped at the limit of %s. Say what was done and what is left, and that the person can tell you to go on.", limit), ultraStepLines(history))
 		}
-		d, err := r.ultraDecide(objective, page, history)
+		observe(page)
+		d, err := r.ultraDecide(objective, page, history, obsList(), feedback, visitedList())
 		if err != nil {
 			if step == 0 {
 				return false, nil // the model refused the questions: the general loop takes over
@@ -571,6 +647,28 @@ func (r *run) ultraRun(b *budget, tools []ToolDef) (bool, error) {
 				r.decision("ultrafast: no navigate url: "+clip(err.Error(), 120), false, 0, "")
 				return r.ultraEnd("A URL to navigate to was missing or unusable. Say what was done and what stopped it.", ultraStepLines(history))
 			}
+			nu, cur := ultraNormURL(url), ultraNormURL(page.URL)
+			// Loop guard: navigating to the page we are already on, or back to a page already read, is not progress.
+			// Its content is preserved in observations, so redirect the model to act here instead of ping-ponging.
+			if navCount >= ultraMaxNav {
+				r.decision("ultrafast: navigation budget used, stopping", false, 0, "")
+				return r.ultraEnd("The navigation budget was used up moving between pages. Say what was read (use observations) and what could not be finished.", ultraStepLines(history))
+			}
+			if nu == cur || visits[nu] > 0 {
+				redundantNav++
+				note := "NAVIGATE to " + url + " was NOT run: this address is already open or was already visited this run, and its content is in observations. Do the next action on the CURRENT page (CLICK/TYPE_TEXT/SELECT/WAIT), or DONE/BLOCKED. Never navigate back to re-read a page."
+				feedback = append(feedback, note)
+				if len(feedback) > 4 {
+					feedback = feedback[len(feedback)-4:]
+				}
+				r.decision("ultrafast: skipped redundant NAVIGATE "+clip(url, 80), false, 0, "")
+				if redundantNav >= ultraMaxRedundantNav {
+					return r.ultraEnd("The decision model kept trying to navigate between pages instead of acting on them. Say what was read and exactly which interaction could not be completed.", ultraStepLines(history))
+				}
+				continue
+			}
+			redundantNav = 0
+			navCount++
 			raw, err := r.ultraCall("browser_navigate", map[string]any{"url": url}, "Navigate to "+clip(url, 80))
 			if err != nil {
 				r.decision("ultrafast navigate failed: "+clip(err.Error(), 120), false, 0, "")
@@ -582,8 +680,9 @@ func (r *run) ultraRun(b *budget, tools []ToolDef) (bool, error) {
 				if next := parseUltraPage(raw2); next != nil {
 					changed := next.Fingerprint != page.Fingerprint
 					ch := changed
-					history = append(history, ultraStep{Action: "navigate " + url, Kind: "navigate", Text: url, PageChanged: &ch})
+					history = append(history, ultraStep{Action: "navigate " + clip(url+" → "+next.Title+": "+clipRunes(next.Text, 160), 220), Kind: "navigate", Text: url, PageChanged: &ch})
 					page = next
+					observe(page)
 					noChange = 0
 					stale = 0
 					continue
@@ -597,7 +696,7 @@ func (r *run) ultraRun(b *budget, tools []ToolDef) (bool, error) {
 		action := d.Action
 		text := ""
 		if action.Kind == "fill" {
-			text, err = r.ultraTextValue(objective, action, page, history, &cache)
+			text, err = r.ultraTextValue(objective, action, page, history, obsList(), &cache)
 			if err != nil {
 				r.decision("ultrafast: no field value: "+clip(err.Error(), 120), false, 0, "")
 				return r.ultraEnd("A generated value for a field was missing or unusable. Say what was done and what stopped it.", ultraStepLines(history))
