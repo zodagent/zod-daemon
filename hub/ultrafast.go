@@ -101,10 +101,7 @@ var reBrowserGoal = regexp.MustCompile(`(?i)\b(browser|chrome|website|web ?page|
 
 // ultraEligible decides whether this run should use the ultrafast loop. It needs a decision model, the ultrafast extension commands,
 // and a page-oriented goal. Anything else stays on the general loop; callers can switch it off with ultrafast: false.
-func (r *run) ultraEligible(tools []ToolDef, objective string) bool {
-	if v, ok := r.settings["ultrafast"]; ok && !truthy(v) {
-		return false
-	}
+func (r *run) ultraEligible(tools []ToolDef, _ string) bool {
 	if r.decider == nil || r.h.o.Link == nil {
 		return false
 	}
@@ -112,18 +109,7 @@ func (r *run) ultraEligible(tools []ToolDef, objective string) bool {
 	for _, t := range tools {
 		has[t.Name] = true
 	}
-	if !has["browser_ultra_snapshot"] || !has["browser_ultra_act"] {
-		return false
-	}
-	if ultraURL.MatchString(objective) || reBrowserGoal.MatchString(objective) {
-		return true
-	}
-	for _, s := range r.journalOf() {
-		if strings.HasPrefix(s.Gist, "browser_ultra_") || strings.HasPrefix(s.Gist, "browser_") {
-			return true
-		}
-	}
-	return false
+	return has["browser_ultra_snapshot"] && has["browser_ultra_act"]
 }
 
 func parseUltraPage(raw string) *ultraPage {

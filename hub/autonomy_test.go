@@ -83,6 +83,9 @@ type agentLink struct {
 }
 
 func (l agentLink) Call(_ context.Context, name string, a map[string]any, _ string) CallResult {
+	if name == "browser_ultra_snapshot" {
+		return l.answer(name, a)
+	}
 	b, _ := json.Marshal(a)
 	*l.calls = append(*l.calls, name+" "+string(b))
 	return l.answer(name, a)
