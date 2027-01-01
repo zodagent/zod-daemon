@@ -34,11 +34,12 @@ If a compose/dialog/overlay is open over the real target (or the wrong field is 
 For send/post/submit/message tasks, typing is not DONE. CLICK Send/Submit and confirm the page shows the sent/submitted result in the right place.
 External AI sites (ChatGPT, Gemini, Grok, etc.) are normal websites: open them, use the visible composer, submit, wait for the reply, and read the reply text.
 Use NAVIGATE when you need to go to a different URL/address (including opening an AI service or any website). Do not guess URLs; use an address clearly implied by the goal or visible on the page.
+The activity block is the page's live event stream: recent bubbling events (click/input/submit/keydown), DOM mutation batches, pending network/timers, and busy (the page is still changing or streaming). After Send/Submit on a chat site the answer streams in: choose WAIT while activity.busy is true or the reply is not yet complete; each WAIT returns a fresh snapshot once the page goes quiet. A submit event, a new conversation URL, or newly added reply text is evidence the action worked even if a tool reply was stale.
 If the page shows sign-in, CAPTCHA, rate limit, access denied, or an expired/unauthorized session, do not bypass it; report BLOCKED with that evidence.
-WAIT only when the needed control is absent/disabled, or submitted results are still loading.
-If Search/Submit is visible and the required fields are ready, CLICK it immediately.
-Recent WAIT actions are not evidence of loading. Prefer a useful visible control over WAIT.
-DONE requires visible evidence that ALL requirements are satisfied. BLOCKED means no supported operation can progress.`
+WAIT only when the needed control is absent/disabled, submitted results are still loading/streaming (activity.busy), or a navigation/render is in progress.
+If Search/Submit/Send is visible and the required fields are ready, CLICK it immediately.
+Recent WAIT actions are not evidence of loading: check activity.busy and whether the page text is still growing. Prefer a useful visible control over WAIT.
+DONE requires visible evidence that ALL requirements are satisfied (for a sent message: the outgoing message and the finished reply are visible). BLOCKED means no supported operation can progress.`
 
 var ultraTargetRules = `Choose the best observed target if the next operation is the one specified in this question.
 Use the user's entire goal, field values, nearby text and recent actions. This question chooses only
@@ -95,6 +96,7 @@ type ultraPage struct {
 	Actions                  []ultraAction
 	OmittedActions           int
 	Scroll                   map[string]any
+	Activity                 map[string]any
 	Fingerprint              string
 }
 
@@ -151,7 +153,7 @@ func parseUltraPage(raw string) *ultraPage {
 	}
 	p := &ultraPage{
 		URL: str(m["url"]), Title: str(m["title"]), Text: text, Marker: marker,
-		Guards: map[string][]any{}, Scroll: asMap(m["scroll"]),
+		Guards: map[string][]any{}, Scroll: asMap(m["scroll"]), Activity: asMap(m["activity"]),
 	}
 	for _, v := range asList(m["page_key"]) {
 		p.PageKey = append(p.PageKey, v)
@@ -309,11 +311,15 @@ func (p *ultraPage) questions(objective, model string, history []ultraStep) (map
 	if len(recent) > 10 {
 		recent = recent[len(recent)-10:]
 	}
-	state, _ := json.Marshal(map[string]any{
+	stateMap := map[string]any{
 		"page":           map[string]any{"url": p.URL, "title": p.Title, "text": clipRunes(p.Text, 6000)},
 		"elements":       elements,
 		"recent_actions": recent,
-	})
+	}
+	if len(p.Activity) > 0 {
+		stateMap["activity"] = p.Activity
+	}
+	state, _ := json.Marshal(stateMap)
 	return map[string]any{"model": model, "state": string(state), "questions": qs}, byOp
 }
 
@@ -390,8 +396,8 @@ func (r *run) ultraNavigateValue(objective string, page *ultraPage, history []ul
 		recent = recent[len(recent)-6:]
 	}
 	ctx, _ := json.Marshal(map[string]any{
-		"goal": objective,
-		"page": map[string]any{"url": page.URL, "title": page.Title, "text": clipRunes(page.Text, 4000)},
+		"goal":           objective,
+		"page":           map[string]any{"url": page.URL, "title": page.Title, "text": clipRunes(page.Text, 4000)},
 		"recent_actions": recent,
 	})
 	if r.model == nil {
@@ -421,9 +427,9 @@ func (r *run) ultraTextValue(objective string, action *ultraAction, page *ultraP
 		recent = recent[len(recent)-6:]
 	}
 	ctx, _ := json.Marshal(map[string]any{
-		"goal":  objective,
-		"field": map[string]any{"label": action.Label, "role": action.Role, "value": action.CurrentValue},
-		"page":  map[string]any{"title": page.Title, "text": clipRunes(page.Text, 6000)},
+		"goal":           objective,
+		"field":          map[string]any{"label": action.Label, "role": action.Role, "value": action.CurrentValue},
+		"page":           map[string]any{"title": page.Title, "text": clipRunes(page.Text, 6000)},
 		"recent_actions": recent,
 	})
 	key := string(ctx)
@@ -623,6 +629,16 @@ func (r *run) ultraRun(b *budget, tools []ToolDef) (bool, error) {
 				if next != nil {
 					page = next
 					continue
+				}
+			}
+			if !strings.HasPrefix(strings.TrimSpace(err.Error()), "stale:") && stale < ultraMaxStale {
+				stale++
+				if raw2, e2 := r.ultraCall("browser_ultra_snapshot", map[string]any{}, "Reading the page again"); e2 == nil {
+					if next := parseUltraPage(raw2); next != nil {
+						r.decision("ultrafast: action failed, recovered with fresh snapshot: "+clip(err.Error(), 100), false, 0, "")
+						page = next
+						continue
+					}
 				}
 			}
 			r.decision("ultrafast action failed: "+clip(err.Error(), 120), false, 0, "")
