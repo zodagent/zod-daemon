@@ -210,7 +210,6 @@ func (d *Daemon) goHub() *hub.Hub {
 			Sessions: hubSessions{&d.sessions},
 			Link:     hubLink{d},
 			StepWait: hubWait(), ListenWait: hubWait(),
-			Notify:      func(t, b string) { go osNotify(t, b) },
 			PickFolder:  pickFolder,
 			PickFiles:   pickFiles,
 			SavePicture: savePasted,

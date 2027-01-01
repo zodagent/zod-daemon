@@ -62,7 +62,6 @@ type Options struct {
 	Version      string
 	Build        string
 	Origin       string
-	Notify       func(title, body string)                                         // a desktop notification, best effort
 	PickFolder   func(ctx context.Context, title, start string) (string, error)   // the system's own folder window; "" when the person closed it
 	PickFiles    func(ctx context.Context, title, start string) ([]string, error) // the same window for files, one or more
 	SavePicture  func(data []byte, ext string) (string, error)                    // keeps a pasted picture as a file and answers with its path
@@ -106,7 +105,7 @@ func New(o Options) *Hub {
 		o.Fetch = http.DefaultClient.Do
 	}
 	h := &Hub{o: o, subs: map[int]func(string){}, window: map[string]any{}}
-	h.notes = &notes{files: o.Files, emit: h.Emit, settings: h.Settings, raise: o.Notify}
+	h.notes = &notes{files: o.Files, emit: h.Emit}
 	h.chats = &chats{files: o.Files, emit: h.Emit}
 	h.chats.stop = func(id string) {
 		h.runner.Stop(id)

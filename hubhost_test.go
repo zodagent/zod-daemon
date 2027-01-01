@@ -134,11 +134,6 @@ func TestHubToolsAreOfferedToMCPClientsAndNotToTheZodApp(t *testing.T) {
 	}
 }
 
-func TestOSNotifyNeverFails(t *testing.T) {
-	t.Setenv("PATH", "") // no notify-send, no osascript: nothing to show it with is not an error
-	osNotify("Zod needs your OK", "a client was refused")
-}
-
 func TestListenModeAnswersTheOwnersChatFromAnMCPClient(t *testing.T) {
 	t.Setenv("ZOD_HUB_WAIT_MS", "600")
 	d, srv := testDaemon(t)

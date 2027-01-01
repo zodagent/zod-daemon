@@ -11,7 +11,7 @@ import (
 )
 
 // The bell: one small JSON file per notification in workspace/notifications/<id>.json, written here (the app's answer to /api/notifications/op) and pushed to the window as a
-// state_patch. A result or a problem stays in the bell; a "now doing this…" (ephemeral) goes a minute later. What stays is also shown on the desktop through Options.Notify.
+// state_patch. A result or a problem stays in the bell; a "now doing this…" (ephemeral) goes a minute later.
 
 const (
 	notesDir      = "workspace/notifications"
@@ -59,11 +59,9 @@ func repeats(o, n note) bool {
 }
 
 type notes struct {
-	mu       sync.Mutex
-	files    Store
-	emit     func(runID string, ev map[string]any)
-	settings func() map[string]any
-	raise    func(title, body string)
+	mu    sync.Mutex
+	files Store
+	emit  func(runID string, ev map[string]any)
 }
 
 func notePath(id string) string { return notesDir + "/" + reNoteID.ReplaceAllString(id, "_") + ".json" }
@@ -145,17 +143,6 @@ func (n *notes) add(item note) map[string]any {
 		for _, old := range items[notesCap-1:] {
 			n.drop(str(old["id"]))
 		}
-	}
-	if !truthy(x["ephemeral"]) && n.settings()["notify"] != false && n.raise != nil {
-		title := "Zod"
-		if x["kind"] == "approval" {
-			title = "Zod needs your OK"
-		}
-		body := str(x["title"])
-		if str(x["body"]) != "" {
-			body += " — " + str(x["body"])
-		}
-		n.raise(title, body)
 	}
 	return map[string]any{"ok": true, "item": x}
 }

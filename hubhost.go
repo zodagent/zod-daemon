@@ -1,11 +1,8 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
-	"os/exec"
-	"runtime"
 	"strings"
 	"time"
 )
@@ -19,26 +16,6 @@ var hubStarted = time.Now()
 // hubStatus is how the hub stands, for GET /api/daemon/hubhost (the app asks whether the hub is up before it takes it).
 func (d *Daemon) hubStatus() map[string]any {
 	return map[string]any{"state": "running", "running": true, "engine": "go", "restarts": 0, "since": hubStarted.Format(time.RFC3339)}
-}
-
-// osNotify shows a desktop notification, best effort: notify-send on Linux, osascript on macOS, a message box through PowerShell on Windows. Nothing to install; a failure is not an error.
-func osNotify(title, body string) {
-	title, body = clipLabel(title), clipLabel(body)
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "linux":
-		cmd = exec.Command("notify-send", "--", title, body)
-	case "darwin":
-		cmd = exec.Command("osascript", "-e", "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run", "--", title, body)
-	case "windows":
-		cmd = exec.Command("powershell", "-NoProfile", "-Command", "Add-Type -AssemblyName System.Windows.Forms; $n = New-Object System.Windows.Forms.NotifyIcon; $n.Icon = [System.Drawing.SystemIcons]::Information; $n.Visible = $true; $n.ShowBalloonTip(8000, $args[0], $args[1], 'Info'); Start-Sleep 9; $n.Dispose()", title, body)
-	default:
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	c := exec.CommandContext(ctx, cmd.Path, cmd.Args[1:]...)
-	_ = c.Run()
 }
 
 type hubReply struct {
