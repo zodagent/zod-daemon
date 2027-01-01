@@ -1,1 +1,1 @@
-- Ultrafast prompt: verify send/submit and handle overlays/external AI sites
+- Ultrafast: add NAVIGATE operation for goal-driven URL navigation
