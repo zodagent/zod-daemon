@@ -1,1 +1,1 @@
-- Compaction, pasted images and plan and agents in the hub
+- Ultrafast browser loop in Go hub (hub/loop.go, hub/ultrafast.go)
