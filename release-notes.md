@@ -1,1 +1,1 @@
-- Make ultrafast browser loop the default
+- Remove desktop notifications; the in-app bell is the only surface
