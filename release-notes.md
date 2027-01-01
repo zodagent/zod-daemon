@@ -1,1 +1,1 @@
-- Ultrafast: add NAVIGATE operation for goal-driven URL navigation
+- Fix ultrafast action JSON tags for extension contract
