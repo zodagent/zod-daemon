@@ -55,21 +55,36 @@ Infer it from the original goal and current page context. Use a real, specific U
 No commentary. If no URL can be determined safely, return {"url": null}. Otherwise return {"url": "https://..."}.`
 
 type ultraOption struct {
-	Index, Label, Value string
+	Index string `json:"index"`
+	Label string `json:"label"`
+	Value string `json:"value"`
 }
 
 type ultraElement struct {
-	Index, Role, Label, Tag, Value  string
-	Node                            int
-	Checked, Selected, Expanded     string
-	Operations                      []string
-	Options                         []ultraOption
+	Index      string        `json:"index"`
+	Role       string        `json:"role"`
+	Label      string        `json:"label"`
+	Tag        string        `json:"tag"`
+	Value      string        `json:"value"`
+	Node       int           `json:"node"`
+	Checked    string        `json:"checked,omitempty"`
+	Selected   string        `json:"selected,omitempty"`
+	Expanded   string        `json:"expanded,omitempty"`
+	Operations []string      `json:"operations,omitempty"`
+	Options    []ultraOption `json:"options,omitempty"`
 }
 
 type ultraAction struct {
-	ID, Index, Kind, Role, Label, Value, CurrentValue, Direction string
-	Node                                                        int
-	Delta                                                       int
+	ID           string `json:"id"`
+	Index        string `json:"index"`
+	Kind         string `json:"kind"`
+	Role         string `json:"role"`
+	Label        string `json:"label"`
+	Value        string `json:"value,omitempty"`
+	CurrentValue string `json:"current_value,omitempty"`
+	Direction    string `json:"direction,omitempty"`
+	Node         int    `json:"node"`
+	Delta        int    `json:"delta,omitempty"`
 }
 
 type ultraPage struct {
