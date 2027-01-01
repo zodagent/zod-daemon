@@ -1,1 +1,1 @@
-- Ultrafast browser loop in Go hub (hub/loop.go, hub/ultrafast.go)
+- Ultrafast on browser goals + consultant model directive
