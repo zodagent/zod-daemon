@@ -1,1 +1,1 @@
-- tools: add remove/update support for connectors_manage
+- tools: expand Zod PWA tool catalog for full agent control coverage
