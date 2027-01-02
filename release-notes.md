@@ -1,3 +1,1 @@
-- LLM error guide: encouraging error messages for all MCP tools
-- LLM error guide: add error functions for all 36 MCP tools
-- Ultra: use encouraging error messages for browser navigation
+- tools: fix catalog format for zod_settings/zod_status dispatch
