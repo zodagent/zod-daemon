@@ -1,1 +1,1 @@
-- tools: fix catalog format for zod_settings/zod_status dispatch
+- tools: add remove/update support for connectors_manage
