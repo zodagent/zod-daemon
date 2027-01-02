@@ -1704,7 +1704,42 @@
   {
     "Name": "connectors_manage",
     "Description": "Connectors (other MCP servers such as GitHub, run by the daemon): op list (what is connected and what is on offer, with ids), connect (an id from the catalog, or a new one with name, command, args) or disconnect. A token is a secret: if a server needs one, ask the person to enter it on the Connectors page, never to paste it in the chat, and never write it into env yourself unless they gave it.",
-    "TimeoutMs": 5000
+    "TimeoutMs": 5000,
+    "Parameters": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "type": "string",
+          "enum": [
+            "list",
+            "connect",
+            "disconnect",
+            "remove",
+            "update"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "description": "The connector id from list."
+        },
+        "name": {
+          "type": "string",
+          "description": "For a new one: its name."
+        },
+        "command": {
+          "type": "string",
+          "description": "For a new one: the command that starts the server, such as npx."
+        },
+        "args": {
+          "type": "string",
+          "description": "For a new one: its arguments, space separated."
+        },
+        "env": {
+          "type": "object",
+          "description": "For a new one: environment values it needs (secrets)."
+        }
+      }
+    }
   },
   {
     "Name": "wallpaper_manage",
