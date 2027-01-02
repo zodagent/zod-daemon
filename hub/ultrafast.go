@@ -683,8 +683,8 @@ func (r *run) ultraRun(b *budget, tools []ToolDef) (bool, error) {
 			navCount++
 			raw, err := r.ultraCall("browser_navigate", map[string]any{"url": url}, "Navigate to "+clip(url, 80))
 			if err != nil {
-				r.decision("ultrafast navigate failed: "+clip(err.Error(), 120), false, 0, "")
-				return r.ultraEnd("Navigation did not go through. Say what was done and what is in the way.", ultraStepLines(history))
+				r.decision(encouragingErrorMessage("browser_navigate", err.Error()), false, 0, "")
+				return r.ultraEnd(encouragingErrorMessage("browser_navigate_end", ""), ultraStepLines(history))
 			}
 			_ = raw
 			raw2, err := r.ultraCall("browser_ultra_snapshot", map[string]any{}, "Reading the page")
