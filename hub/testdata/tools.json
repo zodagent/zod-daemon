@@ -1780,5 +1780,146 @@
     "Name": "chat_manage",
     "Description": "Manage chats: list them, make a new one (with a task to start it on, and a folder), rename, move to a folder, compact (summarise the older part) or delete one by its id.",
     "TimeoutMs": 5000
+  },
+  {
+    "Name": "tools_search",
+    "Description": "Find the right tool among all of them (the daemon, connectors, Zod): say what you want to do. The tools it finds are offered for the next steps.",
+    "Group": "zod",
+    "Parameters": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "What to do, in a few words."
+        }
+      },
+      "required": [
+        "query"
+      ]
+    }
+  },
+  {
+    "Name": "loop_set",
+    "Description": "Give this run its own decision loop, for a problem the generative AI cannot solve on its own.",
+    "Group": "zod",
+    "Parameters": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "type": "string",
+          "enum": [
+            "set",
+            "done",
+            "add",
+            "skip"
+          ]
+        }
+      }
+    }
+  },
+  {
+    "Name": "agent_spawn",
+    "Description": "Start a background agent on a task and carry on. It only looks (reads, searches, browses) and never changes anything; its answer is read later with agent_result.",
+    "Group": "zod",
+    "Parameters": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "string",
+          "description": "What it should find out or work out."
+        }
+      },
+      "required": [
+        "task"
+      ]
+    }
+  },
+  {
+    "Name": "agent_list",
+    "Description": "The background agents: what each is doing and whether it has finished.",
+    "Group": "zod",
+    "Parameters": {}
+  },
+  {
+    "Name": "agent_result",
+    "Description": "What a finished background agent found (or that it is still working).",
+    "Group": "zod",
+    "Parameters": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    }
+  },
+  {
+    "Name": "memory_remember",
+    "Description": "Keep a short note for later chats: a preference, a fact about the person, a decision. name is a short title.",
+    "Group": "zod",
+    "Parameters": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string",
+          "description": "The note itself, a few sentences at most."
+        }
+      },
+      "required": [
+        "name",
+        "note"
+      ]
+    }
+  },
+  {
+    "Name": "memory_recall",
+    "Description": "Look up the notes kept earlier. With a query: the notes whose title or words match; without: the list of titles.",
+    "Group": "zod",
+    "Parameters": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  {
+    "Name": "memory_forget",
+    "Description": "Delete one kept note by its name.",
+    "Group": "zod",
+    "Parameters": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    }
+  },
+  {
+    "Name": "chats_search",
+    "Description": "Search the person's earlier chats for a word or phrase; returns the chat titles with the matching line.",
+    "Group": "zod",
+    "Parameters": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ]
+    }
   }
 ]
